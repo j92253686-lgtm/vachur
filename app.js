@@ -17,7 +17,8 @@ let lastStatus = '';
 const status = t => { if (t !== lastStatus) { lastStatus = t; $('status').textContent = t; } };
 
 // ---------- 리그 ----------
-const rig = new Rig($('stage'));
+let rig;
+try { rig = new Rig($('stage')); } catch (e) { $('loading').textContent = '그래픽(WebGL)을 쓸 수 없어요: ' + e.message; throw e; }
 rig.lowRes = isMobile;
 const target = defaultParams();
 const P = rig.p;
@@ -105,6 +106,7 @@ function bindUI() {
   applyBg(cfg.bg);
 }
 
+window.vachurToggleUi = () => setUiHidden(!document.body.classList.contains('ui-hidden'));
 function setUiHidden(h) {
   document.body.classList.toggle('ui-hidden', h);
   if (window.vachurDesktop) window.vachurDesktop.setUiHidden(h);

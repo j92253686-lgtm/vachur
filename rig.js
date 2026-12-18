@@ -326,7 +326,8 @@ export class Rig {
     // 화면 맞춤: 그림 영역 (가로 2000, 세로 0~2000) 을 캔버스에 맞춤
     const fit = Math.min(W / 2000, H / 2000) * this.view.zoom;
     // 가로가 넓은 화면은 아래쪽에 붙이고, 세로 화면은 가운데
-    const cx = 1003 - this.view.offX, cy = Math.max(1000, 1960 - H / (2 * fit)) - this.view.offY;
+    const landscape = W >= H;
+    const cx = 1003 - this.view.offX, cy = (landscape ? 960 : 1000) - this.view.offY;
     const sx = (2 * fit) / W, sy = (-2 * fit) / H;
     gl.uniform4f(this.loc.view, sx, sy, -cx * sx, -cy * sy);
     gl.uniform1i(this.loc.tex, 0);
