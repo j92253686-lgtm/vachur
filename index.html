@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#111317">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Vachur · 버츄얼</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<video id="cam" playsinline muted></video>
+
+<div id="loading">불러오는 중…</div>
+
+<button id="gear" class="fab" aria-label="설정">⚙</button>
+
+<div id="hint">화면을 드래그하면 바라보고, 누르고 있으면 말해요</div>
+
+<aside id="panel" class="open">
+  <div class="row head">
+    <strong>Vachur</strong>
+    <span id="status">대기 중</span>
+  </div>
+
+  <section>
+    <div class="row">
+      <button id="camBtn" class="primary">📷 카메라 시작</button>
+      <button id="calibBtn">🎯 정면 보정</button>
+    </div>
+    <label class="row">카메라
+      <select id="camSel"><option value="">기본 카메라</option></select>
+    </label>
+    <label class="row check"><input type="checkbox" id="mirror" checked> 거울 모드 (좌우 반전)</label>
+    <label class="row check"><input type="checkbox" id="preview"> 카메라 미리보기</label>
+    <label class="row">움직임 강도 <input type="range" id="sens" min="0.4" max="1.8" step="0.05" value="1"></label>
+  </section>
+
+  <section>
+    <label class="row">입 움직임
+      <select id="mouthMode">
+        <option value="cam">카메라</option>
+        <option value="mic">마이크</option>
+        <option value="both">카메라 + 마이크</option>
+      </select>
+    </label>
+    <div class="row">
+      <button id="micBtn">🎤 마이크 켜기</button>
+      <div class="meter"><i id="micLevel"></i></div>
+    </div>
+    <label class="row">마이크 감도 <input type="range" id="micSens" min="0.3" max="4" step="0.05" value="1.4"></label>
+  </section>
+
+  <section>
+    <div class="row">배경</div>
+    <div class="row swatches">
+      <button data-bg="#00ff00" style="--c:#00ff00" title="그린스크린"></button>
+      <button data-bg="#0047ff" style="--c:#0047ff" title="블루스크린"></button>
+      <button data-bg="#ff00ff" style="--c:#ff00ff" title="마젠타"></button>
+      <button data-bg="#ffffff" style="--c:#ffffff" title="흰색"></button>
+      <button data-bg="#1b1d22" style="--c:#1b1d22" title="어두운 배경"></button>
+      <button data-bg="transparent" class="checker" title="투명"></button>
+      <input type="color" id="bgColor" value="#00ff00" title="직접 고르기">
+    </div>
+    <label class="row">크기 <input type="range" id="zoom" min="0.5" max="2.6" step="0.01" value="1"></label>
+    <label class="row">위아래 <input type="range" id="offY" min="-900" max="900" step="1" value="0"></label>
+    <label class="row">좌우 <input type="range" id="offX" min="-900" max="900" step="1" value="0"></label>
+  </section>
+
+  <section>
+    <div class="row">
+      <button id="hideBtn">🙈 UI 숨기기</button>
+      <button id="fsBtn">⛶ 전체화면</button>
+    </div>
+    <p class="tip">UI 숨기기 후 <b>H 키</b> 또는 <b>화면 두 번 탭</b>으로 다시 열 수 있어요. 방송 프로그램(OBS)에서는 창 캡처 + 크로마키(초록)로 쓰면 돼요.</p>
+  </section>
+</aside>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
