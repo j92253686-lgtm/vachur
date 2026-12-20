@@ -1,9 +1,9 @@
 // 3파츠 버츄얼 리그: 메시 변형 + WebGL 렌더러
 // 좌표계: 원본 그림 2000x2000 픽셀 (y 아래 방향)
 
-export const HEAD = { cx: 1003, cy: 790, rx: 455, ry: 640, rz: 330 };
-export const SHELL = { cx: 1003, cy: 760, rx: 560, ry: 730, rz: 400 };
-export const PIVOT = { x: 1003, y: 1300 };
+export const HEAD = { cx: 1038, cy: 800, rx: 445, ry: 620, rz: 330 };
+export const SHELL = { cx: 1038, cy: 740, rx: 560, ry: 730, rz: 400 };
+export const PIVOT = { x: 1038, y: 1300 };
 export const LIMIT = { yaw: 0.24, pitch: 0.17, roll: 0.22 };
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -96,7 +96,8 @@ export class Rig {
       this.eyes[s] = g;
     }
     const m = this.rig.mouth;
-    this.mouth = { x0: m.x0, x1: m.x1, top: m.top, cx: (m.x0 + m.x1) / 2, hw: (m.x1 - m.x0) / 2 };
+    const mcx = (m.x0 + m.x1) / 2;
+    this.mouth = { x0: m.x0, x1: m.x1, top: m.top, cx: mcx, hw: (m.x1 - m.x0) / 2, y: m.top[0] * mcx * mcx + m.top[1] * mcx + m.top[2] };
   }
 
   _prog() {
@@ -230,8 +231,8 @@ export class Rig {
       for (let i = 0; i < n; i++) {
         let x = b[i * 2], y = b[i * 2 + 1];
         let yb = 2000 - (2000 - y) * S.bs;
-        const ox = x - 1003, oy = yb - 2150;
-        let xb = 1003 + ox * cr - oy * sr + S.bx;
+        const ox = x - HEAD.cx, oy = yb - 2150;
+        let xb = HEAD.cx + ox * cr - oy * sr + S.bx;
         yb = 2150 + ox * sr + oy * cr + S.by;
         const wn = (1 - smooth(1150, 1470, y)) * smooth(770, 830, x) * (1 - smooth(1245, 1305, x));
         if (wn > 0) {
@@ -249,7 +250,7 @@ export class Rig {
         const wH = Math.pow(smooth(360, 1760, y), 1.3);
         const z = ez(SHELL, x, y) * 0.9 + 25;
         this._hp(S, x, y, z, 1 - 0.45 * wH, tmp);
-        const side = Math.abs(x - 1003) / 900;
+        const side = Math.abs(x - HEAD.cx) / 900;
         tmp[0] += h.lag * wH * 0.9 + wind * 4 * wH * (0.5 + side) + Math.sin(this.t * 2.1 + y * 0.006) * 1.5 * wH;
         tmp[1] += h.lagY * wH * 0.5;
         o[i * 2] = tmp[0]; o[i * 2 + 1] = tmp[1];
@@ -265,7 +266,7 @@ export class Rig {
       if (k === 'head') {
         // 입 벌리면 턱이 살짝 내려감
         const u = (x - M.cx) / 300;
-        y += mo * 16 * smooth(1300, 1370, y) * Math.max(0, 1 - u * u);
+        y += mo * 16 * smooth(M.y + 40, M.y + 130, y) * Math.max(0, 1 - u * u);
       } else if (k === 'white' || k === 'iris') {
         const e = this._eyeAt(s, x);
         const C = e.B - 0.12 * e.D;
@@ -324,10 +325,12 @@ export class Rig {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(this.prog);
     // 화면 맞춤: 그림 영역 (가로 2000, 세로 0~2000) 을 캔버스에 맞춤
-    const fit = Math.min(W / 2000, H / 2000) * this.view.zoom;
-    // 가로가 넓은 화면은 아래쪽에 붙이고, 세로 화면은 가운데
     const landscape = W >= H;
-    const cx = 1003 - this.view.offX, cy = (landscape ? 960 : 1000) - this.view.offY;
+    // 세로 화면은 살짝 크게 (어깨 끝이 화면 밖으로)
+    const fit = (landscape ? Math.min(W / 2000, H / 2000) : W / 1750) * this.view.zoom;
+    // 가로가 넓은 화면은 아래쪽에 붙이고, 세로 화면은 가운데
+    // 가로 화면은 가운데, 세로 화면은 몸 아래쪽을 화면 바닥에 붙임
+    const cx = HEAD.cx - this.view.offX, cy = (landscape ? 925 : 1985 - H / (2 * fit)) - this.view.offY;
     const sx = (2 * fit) / W, sy = (-2 * fit) / H;
     gl.uniform4f(this.loc.view, sx, sy, -cx * sx, -cy * sy);
     gl.uniform1i(this.loc.tex, 0);

@@ -20,3 +20,7 @@
 - `tracker.js` 얼굴 트래킹 → 파라미터
 - `app.js` UI·입력·마이크
 - `assets/` 분리된 파츠와 `rig.json`(눈 윤곽, 입 위치 등 리깅 데이터)
+
+## 파츠 다시 만들기
+`source/`의 원본 3장을 바꾸고 `python tools/build_parts.py` 실행 → `assets/` 갱신.
+이목구비·머리카락 위치는 `tools/build_parts.py`의 `FACE_D`, `HAIR_D`로 조절해요.
