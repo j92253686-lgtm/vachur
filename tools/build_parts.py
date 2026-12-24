@@ -69,6 +69,7 @@ bod[...,3]=(bod[...,3]*ff).astype(np.uint8)
 n,lab,st,_=cv2.connectedComponentsWithStats((bod[...,3]>40).astype(np.uint8))
 for i in range(1,n):
     if st[i,4]<3000: bod[cv2.dilate((lab==i).astype(np.uint8),np.ones((9,9),np.uint8))>0]=0   # 떠 있는 점 제거
+bod[1480:1620,1950:]=0   # 원본에 있던 떠 있는 점
 save('body',bod)
 ear=head.copy(); ear[skull==1]=0; head[skull==0]=0
 for nm,sl in (('earL',slice(0,1000)),('earR',slice(1000,2000))):
