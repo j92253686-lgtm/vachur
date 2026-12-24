@@ -84,7 +84,8 @@ brows={'browL':region(560,770,1000,880),'browR':region(1120,770,1560,880)}
 for k,m in brows.items():
     im=face.copy(); im[~m]=0; save(k,im,extra={'kind':'brow'})
 facebase=face.copy(); fb=region(1380,995,1470,1075)|region(1045,1035,1135,1200)
-facebase[~fb]=0; save('facebase',facebase)
+nosef=face.copy(); nosef[~region(1045,1035,1135,1200)]=0; save('nosefront',nosef)
+facebase[~region(1380,995,1470,1075)]=0; save('facebase',facebase)
 # mouth
 mm=region(930,1275,1200,1335); mouth=face.copy(); mouth[~mm]=0
 md=save('mouth',mouth)
@@ -258,7 +259,7 @@ LAYOUT={
  'earR':(0.97479,28.73,33.55),
  'body':(1.0,1.0,6.0),
 }
-FACE_PARTS=['browL','browR','facebase','whiteL','whiteR','irisL','irisR','lidUL','lidUR','lidLL','lidLR','mouth','mouthin']
+FACE_PARTS=['browL','browR','facebase','nosefront','whiteL','whiteR','irisL','irisR','lidUL','lidUR','lidLL','lidLR','mouth','mouthin']
 def place(n,T):
     k,tx,ty=T; q=rig['parts'][n]
     q['x']=round(q['x']*k+tx,3); q['y']=round(q['y']*k+ty,3); q['w']=round(q['w']*k,3); q['h']=round(q['h']*k,3)
@@ -283,7 +284,7 @@ for n in ('earL','earR'):
 back0=back.copy(); eb=cv2.erode(back,np.ones((3,3),np.uint8))
 hp=rig['parts']['hair']; ha_=cv2.warpAffine(hb_[...,3],np.float32([[LAYOUT['hair'][0],0,LAYOUT['hair'][1]],[0,LAYOUT['hair'][0],LAYOUT['hair'][2]]]),(2000,2000))
 cover=(cv2.erode((ha_>250).astype(np.uint8),np.ones((3,3),np.uint8))|cv2.erode((skull*(A>200)).astype(np.uint8),np.ones((5,5),np.uint8)))>0
-grow=cv2.dilate(back,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(181,241)))>0
+grow=cv2.dilate(back,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(321,281)))>0
 grow[1010:]=False   # 관자놀이 쪽만 위로 넓힘
 back=np.where(grow&cover,255,eb).astype(np.uint8)
 hb=np.zeros((2000,2000,4),np.uint8); hb[...,:3]=(14,14,16); hb[...,3]=back
@@ -300,8 +301,16 @@ solid=cv2.morphologyEx(((hq>0)|(la>=200)).astype(np.uint8),cv2.MORPH_CLOSE,np.on
 fillm=(solid>0)&(dist<170)&(np.mgrid[0:2000,0:2000][0]>1040)
 col=cv2.GaussianBlur(tab[lb],(0,0),6)*np.array([.62,.55,.55],np.float32)
 save('hairfill',np.dstack([np.clip(col,0,255),np.where(fillm,255,0)]).astype(np.uint8))   # 몸 뒤에 그림
+# 대각선 얼굴 레이어
+import diagonal as DG
+ha0=np.zeros((2000,2000),np.uint8); q=rig['parts']['head']; hp0=np.array(Image.open(OUT+'head.png'))[...,3]; ha0[q['y']:q['y']+q['h'],q['x']:q['x']+q['w']]=hp0
+for nm,d_ in (('Right',1),('Left',-1)):
+    save('diagFace'+nm,DG.straight(DG.face(d_,ha0))); save('diagNose'+nm,DG.straight(DG.nose(d_)))
+rig['contour']={'y0':200,'step':20,'half':[]}
+for y_ in range(200,1441,20):
+    xs_=np.where(ha0[y_]>100)[0]; rig['contour']['half'].append([int(1038-xs_.min()),int(xs_.max()-1038)] if len(xs_) else [1,1])
 rig['faceScale']=k
 rig['layout']=LAYOUT
-rig['order']=['hairfill','body']+['s_'+n for n in STRANDS if STR[n][2]]+['hairback','earL','earR','head','facebase','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']+['s_'+n for n in STRANDS if not STR[n][2]]
+rig['order']=['hairfill','body']+['s_'+n for n in STRANDS if STR[n][2]]+['hairback','earL','earR','head','diagFaceRight','diagFaceLeft','facebase','nosefront','diagNoseRight','diagNoseLeft','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']+['s_'+n for n in STRANDS if not STR[n][2]]
 json.dump(rig,open(OUT+'rig.json','w'),indent=1)
 print(json.dumps({k:(v['x'],v['y'],v['w'],v['h']) for k,v in rig['parts'].items()}))
