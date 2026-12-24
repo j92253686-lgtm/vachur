@@ -23,4 +23,4 @@
 
 ## 파츠 다시 만들기
 `source/`의 원본 3장을 바꾸고 `python tools/build_parts.py` 실행 → `assets/` 갱신.
-이목구비·머리카락 위치는 `tools/build_parts.py`의 `FACE_D`, `HAIR_D`로 조절해요.
+이목구비·머리카락 위치는 `tools/build_parts.py`의 `LAYOUT`(배율, x, y)으로 조절해요.

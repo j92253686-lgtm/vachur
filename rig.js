@@ -76,7 +76,7 @@ export class Rig {
       let k = kind;
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
-      const dens = { body: 34, head: 30, hair: 36, facebase: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      const dens = { body: 34, head: 30, hair: 36, hairback: 36, facebase: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
       if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
       else if (k === 'lidU' || k === 'lidL') { cols = 44; rows = 8; }
@@ -217,7 +217,7 @@ export class Rig {
     const T = g.T[i] + (g.T[i + 1] - g.T[i]) * f;
     const B = g.B[i] + (g.B[i + 1] - g.B[i]) * f;
     const out = x < g.xa ? g.xa - x : x > g.xb ? x - g.xb : 0;
-    const w = Math.max(0, 1 - out / 70);
+    const w = Math.max(0, 1 - out / (70 * (this.rig.faceScale || 1)));
     return { T, B, D: Math.max(0, B - T) * w, w };
   }
 
@@ -243,7 +243,7 @@ export class Rig {
       }
       return;
     }
-    if (k === 'hair') {
+    if (k === 'hair' || k === 'hairback') {
       const h = S.hair, wind = Math.sin(this.t * 1.3);
       for (let i = 0; i < n; i++) {
         const x = b[i * 2], y = b[i * 2 + 1];
@@ -259,7 +259,7 @@ export class Rig {
     }
     const blink = s ? 1 - clamp(s === 'L' ? p.eyeL : p.eyeR, 0, 1) : 0;
     const mo = clamp(p.mouthOpen, 0, 1), sm = clamp(p.mouthSmile, -1, 1);
-    const M = this.mouth;
+    const M = this.mouth, fk = this.rig.faceScale || 1;
     for (let i = 0; i < n; i++) {
       let x = b[i * 2], y = b[i * 2 + 1];
       let z = ez(HEAD, x, y);
@@ -276,15 +276,15 @@ export class Rig {
         const e = this._eyeAt(s, x);
         const C = e.B - 0.12 * e.D;
         y += blink * (C - (e.B - e.D)) ;
-        y -= p.brow * 2;
+        y -= p.brow * 2 * fk;
         z += 12;
       } else if (k === 'lidL') {
         const e = this._eyeAt(s, x);
         y -= blink * 0.12 * e.D;
         z += 11;
       } else if (k === 'brow') {
-        y -= p.brow * 16;
-        y += blink * 5;
+        y -= p.brow * 16 * fk;
+        y += blink * 5 * fk;
         z += 16;
       } else if (k === 'mouth' || k === 'mouthin') {
         const u = clamp((x - M.cx) / M.hw, -1.2, 1.2);
@@ -294,8 +294,8 @@ export class Rig {
         } else {
           y += mo * 2 * (1 - u * u);
         }
-        y -= sm * 10 * u * u - sm * 2;
-        x += sm * 6 * u;
+        y -= (sm * 10 * u * u - sm * 2) * fk;
+        x += sm * 6 * u * fk;
         z += 10;
       } else if (k === 'facebase') {
         z += 12;
@@ -328,7 +328,6 @@ export class Rig {
     const landscape = W >= H;
     // 세로 화면은 살짝 크게 (어깨 끝이 화면 밖으로)
     const fit = (landscape ? Math.min(W / 2000, H / 2000) : W / 1750) * this.view.zoom;
-    // 가로가 넓은 화면은 아래쪽에 붙이고, 세로 화면은 가운데
     // 가로 화면은 가운데, 세로 화면은 몸 아래쪽을 화면 바닥에 붙임
     const cx = HEAD.cx - this.view.offX, cy = (landscape ? 925 : 1985 - H / (2 * fit)) - this.view.offY;
     const sx = (2 * fit) / W, sy = (-2 * fit) / H;
@@ -358,7 +357,8 @@ export class Rig {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, part.maskTex);
         gl.uniform1f(this.loc.mode, 1);
-        const gx = clamp(this.p.gazeX, -1, 1) * 24, gy = clamp(this.p.gazeY, -1, 1) * 9;
+        const fk = this.rig.faceScale || 1;
+        const gx = clamp(this.p.gazeX, -1, 1) * 24 * fk, gy = clamp(this.p.gazeY, -1, 1) * 9 * fk;
         gl.uniform2f(this.loc.shift, gx / part.P.w, gy / part.P.h);
       } else {
         gl.uniform1f(this.loc.mode, 0);

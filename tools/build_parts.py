@@ -35,7 +35,8 @@ n,lab=cv2.connectedComponents(free,connectivity=4)
 inside=(lab==lab[700,1003]).astype(np.uint8)
 print('head interior px',inside.sum())
 headm=cv2.dilate(inside,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(13,13)))
-ears=np.zeros_like(headm); ears[820:1100,500:740]=1; ears[820:1100,1270:1500]=1
+ears=np.zeros_like(headm); ears[820:1100,500:740]=1; ears[820:1100,1270:1540]=1
+skull=headm.copy()
 headm=((headm|ears)&(A>0)).astype(np.uint8)
 headm[1440:,:]=0
 head=body.copy(); head[headm==0]=0
@@ -65,7 +66,13 @@ bod[hole]=blur[hole]
 ys_,xs_=np.mgrid[0:2000,0:2000]
 fx=np.clip(np.minimum(xs_,1999-xs_)/70.0,0,1); fy=np.clip((1999-ys_)/70.0,0,1); ff=fx*fy; ff=ff*ff*(3-2*ff)
 bod[...,3]=(bod[...,3]*ff).astype(np.uint8)
+n,lab,st,_=cv2.connectedComponentsWithStats((bod[...,3]>40).astype(np.uint8))
+for i in range(1,n):
+    if st[i,4]<3000: bod[cv2.dilate((lab==i).astype(np.uint8),np.ones((9,9),np.uint8))>0]=0   # 떠 있는 점 제거
 save('body',bod)
+ear=head.copy(); ear[skull==1]=0; head[skull==0]=0
+for nm,sl in (('earL',slice(0,1000)),('earR',slice(1000,2000))):
+    e=np.zeros_like(ear); e[:,sl]=ear[:,sl]; save(nm,e)
 save('head',head)
 
 # ---------- face parts ----------
@@ -171,6 +178,8 @@ for side,(x0,y0,x1,y1) in eyes.items():
         Image.fromarray(crop).save(OUT+nm+'.png')
         rig['parts'][nm]={'file':nm+'.png','x':int(bx0),'y':int(by0),'w':int(bx1-bx0),'h':int(by1-by0)}
     save('lidU'+side,up); save('lidL'+side,lo)
+    # 깜빡임용 윤곽은 매끈한 곡선으로 (감은 눈 선이 떨리지 않게)
+    xn=np.linspace(-1,1,len(Ts)); Ts=np.polyval(np.polyfit(xn,Ts,3),xn); Bs=np.polyval(np.polyfit(xn,Bs,3),xn)
     xsamp=list(range(xa,xb+1,4))
     eyegeo[side]={'xa':int(xa),'xb':int(xb),'step':4,
         'T':[round(float(Ts[x-xa]),1) for x in xsamp],'B':[round(float(Bs[x-xa]),1) for x in xsamp],
@@ -205,22 +214,39 @@ rig['parts']['mouthin']={'file':'mouthin.png','x':int(mx0-20),'y':1280,'w':W,'h'
 
 # ---------- hair ----------
 save('hair',hair)
-# ---------- 배치 조정 (예시 캐릭터 비율) ----------
-FACE_D=(-24,-105)   # 이목구비: 머리 중심선에 맞추고 위로
-HAIR_D=(104,-85)    # 머리카락: 가운데 가닥이 두 눈 사이로 오게
+# ---------- 배치 (시안에 서브픽셀 정합한 값) ----------
+# 머리 좌표계 기준: 새 위치 = 배율*원본 + (x, y)
+LAYOUT={
+ 'face':(0.84967,135.74,111.63),
+ 'hair':(0.92752,139.18,-32.44),
+ 'earL':(0.98930,14.84,19.32),
+ 'earR':(0.97479,28.73,33.55),
+ 'body':(1.0,1.0,6.0),
+}
 FACE_PARTS=['browL','browR','facebase','whiteL','whiteR','irisL','irisR','lidUL','lidUR','lidLL','lidLR','mouth','mouthin']
-for n in FACE_PARTS:
-    rig['parts'][n]['x']+=FACE_D[0]; rig['parts'][n]['y']+=FACE_D[1]
-rig['parts']['hair']['x']+=HAIR_D[0]; rig['parts']['hair']['y']+=HAIR_D[1]
-dx,dy=FACE_D
-for g in rig['eyes'].values():
-    g['xa']+=dx; g['xb']+=dx
-    g['T']=[round(v+dy,1) for v in g['T']]; g['B']=[round(v+dy,1) for v in g['B']]
-    g['iris']=[g['iris'][0]+dx,g['iris'][1]+dy]
+def place(n,T):
+    k,tx,ty=T; q=rig['parts'][n]
+    q['x']=round(q['x']*k+tx,3); q['y']=round(q['y']*k+ty,3); q['w']=round(q['w']*k,3); q['h']=round(q['h']*k,3)
+for n in FACE_PARTS: place(n,LAYOUT['face'])
+for n in ('hair','earL','earR','body'): place(n,LAYOUT[n])
+k,tx,ty=LAYOUT['face']
+for q in rig['eyes'].values():
+    q['xa']=q['xa']*k+tx; q['xb']=q['xb']*k+tx; q['step']*=k
+    q['T']=[round(v*k+ty,2) for v in q['T']]; q['B']=[round(v*k+ty,2) for v in q['B']]
+    q['iris']=[q['iris'][0]*k+tx,q['iris'][1]*k+ty]
 m=rig['mouth']; a,b,c=m['top']
-m['x0']+=dx; m['x1']+=dx
-m['top']=[a, b-2*a*dx, a*dx*dx-b*dx+c+dy]
-rig['layout']={'face':FACE_D,'hair':HAIR_D}
-rig['order']=['body','head','facebase','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']
+m['x0']=m['x0']*k+tx; m['x1']=m['x1']*k+tx
+m['top']=[a/k, b-2*a*tx/k, k*(a*tx*tx/k/k-b*tx/k+c)+ty]
+# 귀 뒤 머리카락 받침 (고개를 돌려도 귀 옆이 비지 않게)
+back=np.zeros((2000,2000),np.uint8)
+for n in ('earL','earR'):
+    q=rig['parts'][n]; e=np.array(Image.open(OUT+q['file']))[...,3]; h_,w_=e.shape; kk=q['w']/w_
+    back=np.maximum(back,cv2.warpAffine(e,np.float32([[kk,0,q['x']],[0,kk,q['y']]]),(2000,2000)))
+back=cv2.erode(back,np.ones((3,3),np.uint8))
+hb=np.zeros((2000,2000,4),np.uint8); hb[...,:3]=(14,14,16); hb[...,3]=back
+save('hairback',hb)
+rig['faceScale']=k
+rig['layout']=LAYOUT
+rig['order']=['body','hairback','earL','earR','head','facebase','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']
 json.dump(rig,open(OUT+'rig.json','w'),indent=1)
 print(json.dumps({k:(v['x'],v['y'],v['w'],v['h']) for k,v in rig['parts'].items()}))
