@@ -214,19 +214,41 @@ Image.fromarray(arr).save(OUT+'mouthin.png')
 rig['parts']['mouthin']={'file':'mouthin.png','x':int(mx0-20),'y':1280,'w':W,'h':H}
 
 # ---------- hair ----------
-# 목덜미 머리는 얼굴 뒤로 보내기
-m=((hair[...,3]>0)).astype(np.uint8); m[:1060]=0
-n,lab,st,cen=cv2.connectedComponentsWithStats(m)
-low=np.zeros((2000,2000),bool)
-for i in range(1,n):
-    x,y,w,h,ar=st[i]
-    if ar>200: print('hair comp',x,y,w,h,ar)
-    if x>1900: hair=hair.copy(); hair[lab==i]=0; continue   # 떠 있는 점
-    if y+h>1400 or x>1350 or x+w<560: low|=lab==i   # 귀 바깥·목덜미 덩어리
-ov=low.copy()
-for d_ in range(1,9): ov[1060-d_]=low[1062]   # 이음새 겹침
-hl=hair.copy(); hl[~ov]=0; hair=hair.copy(); hair[low]=0
-save('hair',hair); HL=hl
+# 가닥별로 나누기 (정의: hair_strands.py)
+import sys; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+from hair_strands import S as STR, WITH, split
+hair=hair.copy(); hair[1680:1740,1950:]=0   # 떠 있는 점
+lab,names=split(hair)
+inner=cv2.distanceTransform((hair[...,3]>200).astype(np.uint8),cv2.DIST_L2,5)>16
+yy,xx=np.mgrid[0:2000,0:2000]
+base=(lab==0); base_=cv2.dilate(base.astype(np.uint8),np.ones((3,3),np.uint8))>0; crops=[]; low=np.zeros((2000,2000),bool)
+for i,n in enumerate(names):
+    pth,rad,back_,keep=STR[n]; m=lab==i+1
+    if back_: low|=m
+    near=cv2.dilate(m.astype(np.uint8),np.ones((3,3),np.uint8))>0
+    far=cv2.dilate(m.astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(25,25)))>0
+    r0,r1=np.array(pth[0],float),np.array(pth[-1],float); d=r1-r0; L2=(d**2).sum()
+    t=((xx-r0[0])*d[0]+(yy-r0[1])*d[1])/L2
+    base|=m&(t<keep)
+    im=hair.copy(); im[~(m|(near&(inner|base_))|(far&inner))]=0
+    ys_,xs_=np.where(im[...,3]>3); a0,b0,a1,b1=xs_.min()-2,ys_.min()-2,xs_.max()+3,ys_.max()+3
+    crops.append((n,im[max(b0,0):b1,max(a0,0):a1],max(a0,0),max(b0,0),STR[WITH.get(n,n)][0][0],STR[WITH.get(n,n)][0][-1],back_))
+hl=hair.copy(); hl[~low]=0; HL=hl
+hb_=hair.copy(); hb_[~(base|((cv2.dilate(base.astype(np.uint8),np.ones((3,3),np.uint8))>0)&inner))|low]=0
+save('hair',hb_)
+# 아틀라스 한 장에 담기
+crops.sort(key=lambda c:-c[1].shape[0]); X=Y=H_=0; AW=2048; pos=[]
+for c in crops:
+    h_,w_=c[1].shape[:2]
+    if X+w_+4>AW: X=0; Y+=H_+4; H_=0
+    pos.append((X,Y)); X+=w_+4; H_=max(H_,h_)
+AH=Y+H_; atlas=np.zeros((AH,AW,4),np.uint8); strands=[]
+for c,(X,Y) in zip(crops,pos):
+    n,im,x0,y0,p0,p1,bk=c; h_,w_=im.shape[:2]; im=im.copy(); im[im[...,3]<3]=0; atlas[Y:Y+h_,X:X+w_]=im
+    rig['parts']['s_'+n]={'file':'strands.png','x':x0,'y':y0,'w':w_,'h':h_,'uv':[X/AW,Y/AH,(X+w_)/AW,(Y+h_)/AH],'strand':{'p0':list(p0),'p1':list(p1),'back':bk}}
+Image.fromarray(atlas).save(OUT+'strands.png'); print('atlas',AW,AH,len(crops),'가닥')
+STRANDS=[n for n in names]
+
 # ---------- 배치 (시안에 서브픽셀 정합한 값) ----------
 # 머리 좌표계 기준: 새 위치 = 배율*원본 + (x, y)
 LAYOUT={
@@ -242,6 +264,9 @@ def place(n,T):
     q['x']=round(q['x']*k+tx,3); q['y']=round(q['y']*k+ty,3); q['w']=round(q['w']*k,3); q['h']=round(q['h']*k,3)
 for n in FACE_PARTS: place(n,LAYOUT['face'])
 for n in ('hair','earL','earR','body'): place(n,LAYOUT[n])
+for n in STRANDS:
+    place('s_'+n,LAYOUT['hair']); q=rig['parts']['s_'+n]['strand']; k,tx,ty=LAYOUT['hair']
+    for e in('p0','p1'): q[e]=[round(q[e][0]*k+tx,1),round(q[e][1]*k+ty,1)]
 k,tx,ty=LAYOUT['face']
 for q in rig['eyes'].values():
     q['xa']=q['xa']*k+tx; q['xb']=q['xb']*k+tx; q['step']*=k
@@ -256,7 +281,7 @@ for n in ('earL','earR'):
     q=rig['parts'][n]; e=np.array(Image.open(OUT+q['file']))[...,3]; h_,w_=e.shape; kk=q['w']/w_
     back=np.maximum(back,cv2.warpAffine(e,np.float32([[kk,0,q['x']],[0,kk,q['y']]]),(2000,2000)))
 back0=back.copy(); eb=cv2.erode(back,np.ones((3,3),np.uint8))
-hp=rig['parts']['hair']; ha_=cv2.warpAffine(hair[...,3],np.float32([[LAYOUT['hair'][0],0,LAYOUT['hair'][1]],[0,LAYOUT['hair'][0],LAYOUT['hair'][2]]]),(2000,2000))
+hp=rig['parts']['hair']; ha_=cv2.warpAffine(hb_[...,3],np.float32([[LAYOUT['hair'][0],0,LAYOUT['hair'][1]],[0,LAYOUT['hair'][0],LAYOUT['hair'][2]]]),(2000,2000))
 cover=(cv2.erode((ha_>250).astype(np.uint8),np.ones((3,3),np.uint8))|cv2.erode((skull*(A>200)).astype(np.uint8),np.ones((5,5),np.uint8)))>0
 grow=cv2.dilate(back,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(181,241)))>0
 grow[1010:]=False   # 관자놀이 쪽만 위로 넓힘
@@ -275,10 +300,8 @@ solid=cv2.morphologyEx(((hq>0)|(la>=200)).astype(np.uint8),cv2.MORPH_CLOSE,np.on
 fillm=(solid>0)&(dist<170)&(np.mgrid[0:2000,0:2000][0]>1040)
 col=cv2.GaussianBlur(tab[lb],(0,0),6)*np.array([.62,.55,.55],np.float32)
 save('hairfill',np.dstack([np.clip(col,0,255),np.where(fillm,255,0)]).astype(np.uint8))   # 몸 뒤에 그림
-o=np.dstack([rgb,la])
-save('hairlow',np.clip(o,0,255).astype(np.uint8))
 rig['faceScale']=k
 rig['layout']=LAYOUT
-rig['order']=['hairfill','body','hairlow','hairback','earL','earR','head','facebase','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']
+rig['order']=['hairfill','body']+['s_'+n for n in STRANDS if STR[n][2]]+['hairback','earL','earR','head','facebase','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']+['s_'+n for n in STRANDS if not STR[n][2]]
 json.dump(rig,open(OUT+'rig.json','w'),indent=1)
 print(json.dumps({k:(v['x'],v['y'],v['w'],v['h']) for k,v in rig['parts'].items()}))

@@ -69,9 +69,9 @@ export class Rig {
     this.p = defaultParams();
     this.view = { zoom: 1, offY: 0, offX: 0 };
     this.bg = [0, 1, 0, 1];
-    this.hair = { p: 0, v: 0, lag: 0, py: 0, vy: 0, lagY: 0 };
     this.t = 0;
     this.lowRes = false;
+    this.sway = 1; // 머리카락 흔들림 세기
   }
 
   async load() {
@@ -80,26 +80,29 @@ export class Rig {
     this._prog();
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const parts = this.rig.parts;
-    const imgs = await Promise.all(this.rig.order.map(n => loadImage(this.base + parts[n].file)));
+    const files = [...new Set(this.rig.order.map(n => parts[n].file))];
+    const texs = {};
+    await Promise.all(files.map(async f => { texs[f] = this._texture(await loadImage(this.base + f), maxTex); }));
     this.parts = [];
     const byName = {};
     this.rig.order.forEach((name, i) => {
       const P = parts[name];
-      const img = imgs[i];
-      const tex = this._texture(img, maxTex);
+      const tex = texs[P.file];
       const kind = name.replace(/[LR]$/, '');
       const side = /[LR]$/.test(name) && name !== 'lidLL' && name !== 'lidLR' ? name.slice(-1) : (name === 'lidLL' ? 'L' : name === 'lidLR' ? 'R' : null);
       let k = kind;
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
-      const dens = { body: 34, head: 30, hair: 36, hairback: 36, hairlow: 36, hairfill: 36, facebase: 36, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      const dens = { body: 34, head: 30, hair: 36, hairback: 36, hairfill: 36, facebase: 36, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
-      if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
+      if (P.strand) { k = 'strand'; cols = Math.max(4, Math.min(12, Math.round(P.w / 28))); rows = Math.max(6, Math.min(22, Math.round(P.h / 28))); }
+      else if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
       else if (k === 'lidU' || k === 'lidL') { cols = 44; rows = 8; }
       else if (name === 'mouth' || name === 'mouthin') { cols = 28; rows = 10; }
       else { cols = dens || 16; rows = Math.max(4, Math.round(cols * P.h / P.w)); }
       const mesh = this._mesh(P, cols, rows);
       const part = { name, kind: k, side, P, tex, mesh };
+      if (P.strand) part.sim = this._strand(P.strand);
       byName[name] = part;
       this.parts.push(part);
     });
@@ -136,7 +139,7 @@ export class Rig {
   _texture(img, maxTex) {
     const gl = this.gl;
     let src = img;
-    const limit = Math.min(maxTex, this.lowRes ? 1024 : 4096);
+    const limit = Math.min(maxTex, this.lowRes ? 2048 : 4096);
     const sc = Math.min(1, limit / Math.max(img.width, img.height));
     if (sc < 1) {
       const c = document.createElement('canvas');
@@ -168,7 +171,7 @@ export class Rig {
     for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) {
       const u = c / cols, v = r / rows;
       base[i * 2] = P.x + u * P.w; base[i * 2 + 1] = P.y + v * P.h;
-      uv[i * 2] = u; uv[i * 2 + 1] = v; i++;
+      const q = P.uv; uv[i * 2] = q ? q[0] + u * (q[2] - q[0]) : u; uv[i * 2 + 1] = q ? q[1] + v * (q[3] - q[1]) : v; i++;
     }
     const idx = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -200,18 +203,45 @@ export class Rig {
       tx: p.posX * 46 + yaw * 8, ty: p.posY * 26 - (2000 - PIVOT.y) * (bs - 1) - Math.abs(yaw) * 6,
       bx: p.posX * 16 + yaw * 14, by: p.posY * 8, bs, lean: roll * 0.12,
     };
-    // 머리카락 스프링 (머리 움직임에 뒤늦게 따라옴)
-    const h = this.hair;
-    const ax = S.tx + roll * 280 + yaw * 35;
-    const ay = S.ty + pitch * 60;
-    const k = 70, d = 10;
-    const step = Math.min(dt, 0.05);
-    h.v += (k * (ax - h.p) - d * h.v) * step; h.p += h.v * step;
-    h.vy += (k * (ay - h.py) - d * h.vy) * step; h.py += h.vy * step;
-    h.lag = clamp(h.p - ax, -90, 90);
-    h.lagY = clamp(h.py - ay, -40, 40);
-    S.hair = h;
     return S;
+  }
+
+  // ---------- 머리카락 가닥 물리 ----------
+  _strand(q) {
+    const dx = q.p1[0] - q.p0[0], dy = q.p1[1] - q.p0[1], len = Math.hypot(dx, dy);
+    const rnd = k => { const v = Math.sin((q.p0[0] + q.p1[1] * 0.37) * k) * 43758.5; return v - Math.floor(v); };
+    return {
+      ...q, dx, dy, len, L2: len * len,
+      w: 2 * Math.PI * clamp(1.75 * Math.sqrt(300 / len), 1.2, 2.6) * (0.9 + 0.2 * rnd(12.9)), // 짧을수록 빠르게
+      ph: rnd(78.2) * 6.28, soft: clamp(len / 330, 0.35, 1.5),
+      ax: null, ay: 0, avx: 0, avy: 0, bx: 0, by: 0, bvx: 0, bvy: 0, d: [0, 0, 0, 0],
+    };
+  }
+
+  _simStrand(m, S, dt) {
+    const r = [0, 0];
+    // 가닥 중간쯤이 가려는 위치를 용수철이 뒤따라감 (뿌리 쪽→끝 쪽 2단)
+    const x = m.p0[0] + m.dx * 0.5, y = m.p0[1] + m.dy * 0.5;
+    this._hp(S, x, y, hairZ(x, y, m.back), 1, r);
+    if (m.ax === null) { m.ax = m.bx = r[0]; m.ay = m.by = r[1]; }
+    let left = Math.min(dt, 0.1);
+    const w1 = m.w, w2 = m.w * 1.25;
+    while (left > 1e-6) {
+      const h = Math.min(left, 1 / 120); left -= h;
+      m.avx += (w1 * w1 * (r[0] - m.ax) - 0.5 * w1 * m.avx) * h; m.ax += m.avx * h;
+      m.avy += (w1 * w1 * (r[1] - m.ay) - 0.8 * w1 * m.avy) * h; m.ay += m.avy * h;
+      m.bvx += (w2 * w2 * (m.ax - m.bx) - 0.55 * w2 * m.bvx) * h; m.bx += m.bvx * h;
+      m.bvy += (w2 * w2 * (m.ay - m.by) - 0.9 * w2 * m.bvy) * h; m.by += m.bvy * h;
+    }
+    const lim = v => { const M = 0.22 * m.len; return M * Math.tanh(v / M); };
+    const t = this.t, g = this.sway;
+    // 바람: 왼쪽에서 오른쪽으로 물결처럼 지나감
+    const p = t * 1.5 - m.p0[0] * 0.004;
+    const gust = 0.6 + 0.4 * Math.sin(t * 0.43);
+    const wind = (Math.sin(p) * 7 + Math.sin(t * 2.7 + m.ph) * 3.5) * m.soft * gust;
+    const hang = -Math.sin(S.roll) * m.len * 0.3; // 기울이면 아래로 늘어짐
+    m.d[0] = lim((m.ax - r[0]) * 0.6 * g); m.d[1] = lim((m.ay - r[1]) * 0.45 * g);
+    m.d[2] = lim((m.bx - m.ax) * 0.8 * g + wind * g + hang); m.d[3] = lim((m.by - m.ay) * 0.5 * g + Math.sin(t * 1.9 + m.ph) * 1.5 * m.soft * g);
   }
 
   // 머리 회전(3D 근사) + 기울기 + 이동
@@ -262,17 +292,23 @@ export class Rig {
       }
       return;
     }
-    if (k === 'hair' || k === 'hairback' || k === 'hairlow' || k === 'hairfill') {
-      const h = S.hair, wind = Math.sin(this.t * 1.3);
+    if (k === 'hair' || k === 'hairback' || k === 'hairfill') {
       for (let i = 0; i < n; i++) {
         const x = b[i * 2], y = b[i * 2 + 1];
-        const wH = Math.pow(smooth(360, 1760, y), 1.3);
-        const z = hairZ(x, y, k === 'hairlow' || k === 'hairfill');
-        this._hp(S, x, y, z, 1 - 0.45 * wH, tmp);
-        const side = Math.abs(x - HEAD.cx) / 900;
-        tmp[0] += h.lag * wH * 0.9 + wind * 4 * wH * (0.5 + side) + Math.sin(this.t * 2.1 + y * 0.006) * 1.5 * wH;
-        tmp[1] += h.lagY * wH * 0.5;
+        this._hp(S, x, y, hairZ(x, y, k !== 'hair'), 1, tmp);
         o[i * 2] = tmp[0]; o[i * 2 + 1] = tmp[1];
+      }
+      return;
+    }
+    if (k === 'strand') {
+      const m2 = part.sim, d = m2.d;
+      this._simStrand(m2, S, this._dt);
+      for (let i = 0; i < n; i++) {
+        const x = b[i * 2], y = b[i * 2 + 1];
+        this._hp(S, x, y, hairZ(x, y, m2.back), 1, tmp);
+        const t = clamp(((x - m2.p0[0]) * m2.dx + (y - m2.p0[1]) * m2.dy) / m2.L2, 0, 1.1);
+        const a = t * t * (1.6 - 0.6 * t), c = t * t * t; // 뿌리는 고정, 끝으로 갈수록 크게
+        o[i * 2] = tmp[0] + d[0] * a + d[2] * c; o[i * 2 + 1] = tmp[1] + d[1] * a + d[3] * c;
       }
       return;
     }
@@ -333,7 +369,7 @@ export class Rig {
 
   render(dt) {
     const gl = this.gl;
-    this.t += dt;
+    this.t += dt; this._dt = dt;
     this.resize();
     const W = this.canvas.width, H = this.canvas.height;
     gl.viewport(0, 0, W, H);

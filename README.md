@@ -24,3 +24,4 @@
 ## 파츠 다시 만들기
 `source/`의 원본 3장을 바꾸고 `python tools/build_parts.py` 실행 → `assets/` 갱신.
 이목구비·머리카락 위치는 `tools/build_parts.py`의 `LAYOUT`(배율, x, y)으로 조절해요.
+머리카락 가닥(45개)은 `tools/hair_strands.py`에서 나눠요.
