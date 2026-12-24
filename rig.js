@@ -40,27 +40,57 @@ export function defaultParams() {
 }
 
 const VS = `
-attribute vec2 a_pos; attribute vec2 a_uv;
-uniform vec4 u_view; varying vec2 v_uv;
-void main(){ v_uv=a_uv; vec2 p=a_pos*u_view.xy+u_view.zw; gl_Position=vec4(p,0.0,1.0); }`;
+attribute vec2 a_pos; attribute vec2 a_uv; attribute float a_sh;
+uniform vec4 u_view; varying vec2 v_uv; varying float v_sh;
+void main(){ v_uv=a_uv; v_sh=a_sh; vec2 p=a_pos*u_view.xy+u_view.zw; gl_Position=vec4(p,0.0,1.0); }`;
+// u_mode 0:일반 1:눈동자(흰자로 자름) 2:마스크 3:그림자 모양
 const FS = `
-precision mediump float; varying vec2 v_uv;
-uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode; uniform float u_alpha;
+precision mediump float; varying vec2 v_uv; varying float v_sh;
+uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode;
 void main(){
-  if(u_mode>0.5){
-    vec4 c=texture2D(u_tex,v_uv-u_shift);
-    float m=texture2D(u_mask,v_uv).a;
-    gl_FragColor=c*m*u_alpha;
-  } else {
-    gl_FragColor=texture2D(u_tex,v_uv)*u_alpha;
+  vec4 c;
+  if(u_mode>2.5){ c=vec4(0.0,0.0,0.0,texture2D(u_tex,v_uv).a); }
+  else if(u_mode>1.5){ c=texture2D(u_tex,v_uv); if(c.a<0.5) discard; }
+  else {
+    if(u_mode>0.5) c=texture2D(u_tex,v_uv-u_shift)*texture2D(u_mask,v_uv).a;
+    else c=texture2D(u_tex,v_uv);
+    // 어두운 쪽은 살짝 붉게 (피부·머리에 자연스러운 그늘)
+    float d=max(0.0,1.0-v_sh);
+    c.rgb=min(c.rgb*vec3(1.0-d*0.62,1.0-d*1.15,1.0-d*1.02)*max(1.0,v_sh),vec3(c.a));
   }
+  gl_FragColor=c;
 }`;
+const VS2 = `attribute vec2 a_pos; varying vec2 v; void main(){ v=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0); }`;
+const FS2 = `
+precision mediump float; varying vec2 v; uniform sampler2D u_tex; uniform vec2 u_px; uniform float u_a;
+void main(){
+  float s=texture2D(u_tex,v).a*2.0;
+  for(int i=0;i<8;i++){ float t=float(i)*0.7854; vec2 d=vec2(cos(t),sin(t))*u_px;
+    s+=texture2D(u_tex,v+d).a+texture2D(u_tex,v+d*0.5).a; }
+  float a=s/18.0*u_a; gl_FragColor=vec4(vec3(0.40,0.20,0.26)*a,a);
+}`;
+
+// ---------- 빛 ----------
+const LIGHT = (() => { const v = [-0.36, -0.5, 0.8], l = Math.hypot(...v); return v.map(a => a / l); })();
+const gauss = (x, y, cx, cy, w, h) => Math.exp(-(((x - cx) / w) ** 2) - (((y - cy) / h) ** 2));
+// 음영용 얼굴 굴곡: 코, 눈두덩, 광대, 입술 아래
+function reliefZ(x, y) {
+  return faceZ(x, y) + noseZ(x, y)
+    - 26 * (gauss(x, y, 823, 925, 105, 60) + gauss(x, y, 1253, 925, 105, 60))
+    + 22 * (gauss(x, y, 790, 1060, 95, 70) + gauss(x, y, 1286, 1060, 95, 70))
+    + 14 * gauss(x, y, 1038, 1218, 80, 30) - 14 * gauss(x, y, 1038, 1275, 70, 26);
+}
+const bodyZ = (x, y) => 210 * Math.cos(clamp((x - HEAD.cx) / 1050, -1, 1) * Math.PI / 2);
+function normalOf(f, x, y) {
+  const e = 6, nx = -(f(x + e, y) - f(x - e, y)) / (2 * e), ny = -(f(x, y + e) - f(x, y - e)) / (2 * e), l = Math.hypot(nx, ny, 1);
+  return [nx / l, ny / l, 1 / l];
+}
 
 export class Rig {
   constructor(canvas, base = 'assets/') {
     this.canvas = canvas;
     this.base = base;
-    const opts = { alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: false };
+    const opts = { alpha: true, premultipliedAlpha: true, antialias: true, stencil: true, preserveDrawingBuffer: false };
     let gl = canvas.getContext('webgl2', opts);
     this.gl2 = !!gl;
     if (!gl) gl = canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts);
@@ -71,6 +101,7 @@ export class Rig {
     this.bg = [0, 1, 0, 1];
     this.t = 0;
     this.lowRes = false;
+    this.depth = 1; // 입체 음영 세기
     this.sway = 1; // 머리카락 흔들림 세기
   }
 
@@ -93,7 +124,7 @@ export class Rig {
       let k = kind;
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
-      const dens = { body: 34, head: 30, hair: 36, hairback: 36, hairfill: 36, facebase: 36, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      const dens = { body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 36, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
       if (P.strand) { k = 'strand'; cols = Math.max(4, Math.min(12, Math.round(P.w / 28))); rows = Math.max(6, Math.min(22, Math.round(P.h / 28))); }
       else if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
@@ -101,6 +132,9 @@ export class Rig {
       else if (name === 'mouth' || name === 'mouthin') { cols = 28; rows = 10; }
       else { cols = dens || 16; rows = Math.max(4, Math.round(cols * P.h / P.w)); }
       const mesh = this._mesh(P, cols, rows);
+      // 정면 법선 (고개를 돌리면 이 법선을 돌려 밝기를 다시 계산)
+      const zf = k === 'body' ? bodyZ : /^(hair|hairback|strand)$/.test(k) ? (a, c) => hairZ(a, c, P.strand ? P.strand.back : k !== 'hair') : k === 'hairfill' || k === 'ear' ? null : reliefZ;
+      if (zf) { mesh.nr = new Float32Array(mesh.n * 3); for (let q = 0; q < mesh.n; q++) mesh.nr.set(normalOf(zf, mesh.base[q * 2], mesh.base[q * 2 + 1]), q * 3); }
       const part = { name, kind: k, side, P, tex, mesh };
       if (P.strand) part.sim = this._strand(P.strand);
       byName[name] = part;
@@ -128,11 +162,18 @@ export class Rig {
     gl.linkProgram(pr);
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
     this.prog = pr;
+    this.quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const p2 = gl.createProgram();
+    gl.attachShader(p2, sh(gl.VERTEX_SHADER, VS2)); gl.attachShader(p2, sh(gl.FRAGMENT_SHADER, FS2)); gl.linkProgram(p2);
+    this.prog2 = p2;
+    this.loc2 = { pos: gl.getAttribLocation(p2, 'a_pos'), tex: gl.getUniformLocation(p2, 'u_tex'), px: gl.getUniformLocation(p2, 'u_px'), a: gl.getUniformLocation(p2, 'u_a') };
     this.loc = {
+      sh: gl.getAttribLocation(pr, 'a_sh'),
       pos: gl.getAttribLocation(pr, 'a_pos'), uv: gl.getAttribLocation(pr, 'a_uv'),
       view: gl.getUniformLocation(pr, 'u_view'), tex: gl.getUniformLocation(pr, 'u_tex'),
       mask: gl.getUniformLocation(pr, 'u_mask'), shift: gl.getUniformLocation(pr, 'u_shift'),
-      mode: gl.getUniformLocation(pr, 'u_mode'), alpha: gl.getUniformLocation(pr, 'u_alpha'),
+      mode: gl.getUniformLocation(pr, 'u_mode'),
     };
   }
 
@@ -187,7 +228,10 @@ export class Rig {
     const pb = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, pb);
     gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
-    return { n, base, pos, ib, ub, pb, count: idx.length };
+    const sh = new Float32Array(n).fill(1), sb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, sb);
+    gl.bufferData(gl.ARRAY_BUFFER, sh, gl.DYNAMIC_DRAW);
+    return { n, base, pos, sh, sb, ib, ub, pb, count: idx.length };
   }
 
   // ---------- 변형 ----------
@@ -199,6 +243,7 @@ export class Rig {
     const breath = Math.sin(this.t * Math.PI * 2 / 4.2);
     const bs = 1 + 0.006 * breath;
     const S = {
+      yaw, pitch,
       cy: Math.cos(yaw), sy: Math.sin(yaw), cp: Math.cos(pitch), sp: Math.sin(pitch), roll,
       tx: p.posX * 46 + yaw * 8, ty: p.posY * 26 - (2000 - PIVOT.y) * (bs - 1) - Math.abs(yaw) * 6,
       bx: p.posX * 16 + yaw * 14, by: p.posY * 8, bs, lean: roll * 0.12,
@@ -214,6 +259,7 @@ export class Rig {
       ...q, dx, dy, len, L2: len * len,
       w: 2 * Math.PI * clamp(1.75 * Math.sqrt(300 / len), 1.2, 2.6) * (0.9 + 0.2 * rnd(12.9)), // 짧을수록 빠르게
       ph: rnd(78.2) * 6.28, soft: clamp(len / 330, 0.35, 1.5),
+      lift: q.back ? 0 : 20 + 45 * rnd(37.7), ux: dx / len, uy: dy / len,
       ax: null, ay: 0, avx: 0, avy: 0, bx: 0, by: 0, bvx: 0, bvy: 0, d: [0, 0, 0, 0],
     };
   }
@@ -280,12 +326,18 @@ export class Rig {
       for (let i = 0; i < n; i++) {
         let x = b[i * 2], y = b[i * 2 + 1];
         let yb = 2000 - (2000 - y) * S.bs;
+        // 상체도 고개를 따라 조금 돌아감
+        const by = S.yaw * 0.36, z = bodyZ(x, y), zr = -(x - HEAD.cx) * Math.sin(by) + z * Math.cos(by);
+        const bf = (FOCAL - z) / (FOCAL - zr);
+        x = HEAD.cx + ((x - HEAD.cx) * Math.cos(by) + (z - 120) * Math.sin(by)) * bf;
+        yb = 1500 + (yb - 1500) * bf;
         const ox = x - HEAD.cx, oy = yb - 2150;
         let xb = HEAD.cx + ox * cr - oy * sr + S.bx;
         yb = 2150 + ox * sr + oy * cr + S.by;
-        const wn = (1 - smooth(1150, 1470, y)) * smooth(770, 830, x) * (1 - smooth(1245, 1305, x));
+        const x0 = b[i * 2];
+        const wn = (1 - smooth(1150, 1470, y)) * smooth(770, 830, x0) * (1 - smooth(1245, 1305, x0));
         if (wn > 0) {
-          this._hp(S, x, y, 0, 1, tmp);
+          this._hp(S, x0, y, 20, 1, tmp);
           xb += (tmp[0] - xb) * wn; yb += (tmp[1] - yb) * wn;
         }
         o[i * 2] = xb; o[i * 2 + 1] = yb;
@@ -301,14 +353,18 @@ export class Rig {
       return;
     }
     if (k === 'strand') {
+      if (!m.swing) m.swing = new Float32Array(n);
       const m2 = part.sim, d = m2.d;
       this._simStrand(m2, S, this._dt);
       for (let i = 0; i < n; i++) {
         const x = b[i * 2], y = b[i * 2 + 1];
-        this._hp(S, x, y, hairZ(x, y, m2.back), 1, tmp);
         const t = clamp(((x - m2.p0[0]) * m2.dx + (y - m2.p0[1]) * m2.dy) / m2.L2, 0, 1.1);
+        this._hp(S, x, y, hairZ(x, y, m2.back) + m2.lift * t, 1, tmp);
         const a = t * t * (1.6 - 0.6 * t), c = t * t * t; // 뿌리는 고정, 끝으로 갈수록 크게
-        o[i * 2] = tmp[0] + d[0] * a + d[2] * c; o[i * 2 + 1] = tmp[1] + d[1] * a + d[3] * c;
+        const mx = d[0] * a + d[2] * c, my = d[1] * a + d[3] * c;
+        const sag = (mx * mx + my * my) / (2 * m2.len * Math.max(t, 0.25)); // 휘면 그만큼 짧아짐(원호)
+        o[i * 2] = tmp[0] + mx - m2.ux * sag; o[i * 2 + 1] = tmp[1] + my - m2.uy * sag;
+        m.swing[i] = mx * 0.0032;
       }
       return;
     }
@@ -360,6 +416,76 @@ export class Rig {
     }
   }
 
+  _shade(part, S) {
+    const m = part.mesh, nr = m.nr;
+    if (!nr) return;
+    const hair = part.kind === 'strand' || part.kind === 'hair' || part.kind === 'hairback', body = part.kind === 'body';
+    const yw = body ? S.yaw * 0.36 : S.yaw, pt = body ? 0 : S.pitch;
+    const cy = Math.cos(yw), sy = Math.sin(yw), cp = Math.cos(pt), sp = Math.sin(pt), cr = Math.cos(S.roll), sr = Math.sin(S.roll);
+    const k = (hair ? 1.0 : body ? 0.8 : 0.72) * this.depth, sw = m.swing;
+    // 정면을 보는 면의 밝기 변화는 절반만 (고개를 돌려도 얼굴 전체가 어두워지지 않게)
+    const fx = sy * cr + cy * sp * sr, fy = sy * sr - cy * sp * cr, fz = cy * cp;
+    const front = 0.55 * (fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2] - LIGHT[2]), hi = hair ? 1.18 : 1.035;
+    for (let i = 0; i < m.n; i++) {
+      const nx = nr[i * 3], ny = nr[i * 3 + 1], nz = nr[i * 3 + 2];
+      const x = nx * cy + nz * sy, z = -nx * sy + nz * cy, y1 = ny * cp - z * sp, z1 = ny * sp + z * cp;
+      const x2 = body ? x : x * cr - y1 * sr, y2 = body ? y1 : x * sr + y1 * cr;
+      const l0 = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+      const l1 = Math.max(0, x2 * LIGHT[0] + y2 * LIGHT[1] + z1 * LIGHT[2]);
+      m.sh[i] = clamp(1 + k * (l1 - l0 - front) + (sw ? -sw[i] * this.depth : 0), 0.62, hi);
+    }
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.sb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.sh);
+  }
+
+  _draw(part, mode) {
+    const gl = this.gl, m = part.mesh;
+    const at = (buf, loc, n) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 0, 0); };
+    at(m.pb, this.loc.pos, 2); at(m.ub, this.loc.uv, 2); at(m.sb, this.loc.sh, 1);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, part.tex);
+    gl.uniform1f(this.loc.mode, mode);
+    if (mode === 1) {
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, part.maskTex);
+      const fk = this.rig.faceScale || 1;
+      gl.uniform2f(this.loc.shift, clamp(this.p.gazeX, -1, 1) * 24 * fk / part.P.w, clamp(this.p.gazeY, -1, 1) * 9 * fk / part.P.h);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
+    gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // 앞머리가 얼굴에 드리우는 그림자
+  _hairShadow(S, view, W, H) {
+    const gl = this.gl, w = Math.max(1, W >> 1), h = Math.max(1, H >> 1);
+    if (!this.fbo || this.fw !== w || this.fh !== h) {
+      if (!this.fbo) { this.fbo = gl.createFramebuffer(); this.ftex = gl.createTexture(); }
+      this.fw = w; this.fh = h;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.ftex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [a, b] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.ftex, 0);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    const ox = 12 + S.yaw * 34, oy = 24 - S.pitch * 40; // 빛이 왼쪽 위에서 옴
+    gl.uniform4f(this.loc.view, view[0], view[1], view[2] + ox * view[0], view[3] + oy * view[1]);
+    for (const q of this.parts) if (q.kind === 'hair' || (q.kind === 'strand' && !q.sim.back)) this._draw(q, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+    gl.uniform4f(this.loc.view, ...view);
+    // 얼굴 안쪽에만
+    gl.enable(gl.STENCIL_TEST); gl.colorMask(false, false, false, false);
+    gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    this._draw(this.byName.head, 2);
+    gl.colorMask(true, true, true, true); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.useProgram(this.prog2);
+    gl.disableVertexAttribArray(this.loc.uv); gl.disableVertexAttribArray(this.loc.sh); gl.disableVertexAttribArray(this.loc.pos);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad); gl.enableVertexAttribArray(this.loc2.pos); gl.vertexAttribPointer(this.loc2.pos, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.ftex);
+    const br = 11 * view[0] / 2; gl.uniform1i(this.loc2.tex, 0); gl.uniform2f(this.loc2.px, br, br * W / H); gl.uniform1f(this.loc2.a, 0.3 * Math.min(1.5, this.depth));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.STENCIL_TEST); gl.useProgram(this.prog);
+  }
+
   resize() {
     const c = this.canvas;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -375,7 +501,7 @@ export class Rig {
     gl.viewport(0, 0, W, H);
     const [r, g, bl, a] = this.bg;
     gl.clearColor(r * a, g * a, bl * a, a);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(this.prog);
@@ -386,40 +512,21 @@ export class Rig {
     // 가로 화면은 가운데, 세로 화면은 몸 아래쪽을 화면 바닥에 붙임
     const cx = HEAD.cx - this.view.offX, cy = (landscape ? 925 : 1985 - H / (2 * fit)) - this.view.offY;
     const sx = (2 * fit) / W, sy = (-2 * fit) / H;
-    gl.uniform4f(this.loc.view, sx, sy, -cx * sx, -cy * sy);
+    const view = [sx, sy, -cx * sx, -cy * sy];
+    gl.uniform4f(this.loc.view, ...view);
     gl.uniform1i(this.loc.tex, 0);
     gl.uniform1i(this.loc.mask, 1);
-    gl.uniform1f(this.loc.alpha, 1);
     const S = this._state(dt);
     for (const part of this.parts) {
       const m = part.mesh;
-      if (part.kind === 'iris') {
-        // 흰자와 같은 메시 위치 사용
-        m.pos.set(this.byName['white' + part.side].mesh.pos);
-      } else {
-        this._deform(part, S);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, m.pb);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
-      gl.enableVertexAttribArray(this.loc.pos);
-      gl.vertexAttribPointer(this.loc.pos, 2, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, m.ub);
-      gl.enableVertexAttribArray(this.loc.uv);
-      gl.vertexAttribPointer(this.loc.uv, 2, gl.FLOAT, false, 0, 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, part.tex);
-      if (part.kind === 'iris') {
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, part.maskTex);
-        gl.uniform1f(this.loc.mode, 1);
-        const fk = this.rig.faceScale || 1;
-        const gx = clamp(this.p.gazeX, -1, 1) * 24 * fk, gy = clamp(this.p.gazeY, -1, 1) * 9 * fk;
-        gl.uniform2f(this.loc.shift, gx / part.P.w, gy / part.P.h);
-      } else {
-        gl.uniform1f(this.loc.mode, 0);
-      }
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
-      gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0);
+      if (part.kind === 'iris') m.pos.set(this.byName['white' + part.side].mesh.pos); // 흰자와 같은 위치
+      else this._deform(part, S);
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
+      this._shade(part, S);
+    }
+    for (const part of this.parts) {
+      if (part.name === 'hair' && this.depth > 0) this._hairShadow(S, view, W, H);
+      this._draw(part, part.kind === 'iris' ? 1 : 0);
     }
   }
 }

@@ -8,7 +8,7 @@ const TEST = qs.has('test');
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
 
 // ---------- 설정 저장 ----------
-const DEF = { mirror: true, preview: false, sens: 1, sway: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
+const DEF = { mirror: true, preview: false, sens: 1, sway: 1, depth: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
 let cfg = { ...DEF };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('vachur-cfg') || '{}')); } catch (e) {}
 const saveCfg = () => { try { localStorage.setItem('vachur-cfg', JSON.stringify(cfg)); } catch (e) {} };
@@ -59,7 +59,10 @@ function bindUI() {
   };
   const view = () => { rig.view.zoom = cfg.zoom; rig.view.offY = cfg.offY; rig.view.offX = cfg.offX; };
   bindRange('zoom', 'zoom', view); bindRange('offY', 'offY', view); bindRange('offX', 'offX', view); view();
-  bindRange('sens', 'sens'); bindRange('sway', 'sway', () => { rig.sway = cfg.sway; }); rig.sway = cfg.sway; bindRange('micSens', 'micSens');
+  bindRange('sens', 'sens');
+  const look = () => { rig.sway = cfg.sway; rig.depth = cfg.depth; };
+  bindRange('sway', 'sway', look); bindRange('depth', 'depth', look); look();
+  bindRange('micSens', 'micSens');
   $('mirror').checked = cfg.mirror;
   $('mirror').onchange = e => { cfg.mirror = e.target.checked; $('cam').style.transform = cfg.mirror ? 'scaleX(-1)' : 'none'; saveCfg(); };
   $('cam').style.transform = cfg.mirror ? 'scaleX(-1)' : 'none';
