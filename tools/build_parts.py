@@ -231,7 +231,7 @@ for i,n in enumerate(names):
     r0,r1=np.array(pth[0],float),np.array(pth[-1],float); d=r1-r0; L2=(d**2).sum()
     t=((xx-r0[0])*d[0]+(yy-r0[1])*d[1])/L2
     base|=m&(t<keep)
-    im=hair.copy(); im[~(m|(near&(inner|base_))|(far&inner))]=0
+    im=hair.copy(); im[~(m|(near&(inner|base_))|(far&inner))]=0; dm=cv2.distanceTransform((~m).astype(np.uint8),cv2.DIST_L2,5); im[...,3]=(im[...,3]*np.where(inner,np.clip(1-(dm-1)/11,0,1),1)).astype(np.uint8)
     ys_,xs_=np.where(im[...,3]>3); a0,b0,a1,b1=xs_.min()-2,ys_.min()-2,xs_.max()+3,ys_.max()+3
     crops.append((n,im[max(b0,0):b1,max(a0,0):a1],max(a0,0),max(b0,0),STR[WITH.get(n,n)][0][0],STR[WITH.get(n,n)][0][-1],back_))
 hl=hair.copy(); hl[~low]=0; HL=hl
@@ -287,7 +287,7 @@ cover=(cv2.erode((ha_>250).astype(np.uint8),np.ones((3,3),np.uint8))|cv2.erode((
 grow=cv2.dilate(back,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(321,281)))>0
 grow[1010:]=False   # 관자놀이 쪽만 위로 넓힘
 back=np.where(grow&cover,255,eb).astype(np.uint8)
-hb=np.zeros((2000,2000,4),np.uint8); hb[...,:3]=(14,14,16); hb[...,3]=back
+hb=np.zeros((2000,2000,4),np.uint8); from hairtex import tex; TXK=tex(2000,2000,1038,(14,13,14),(96,92,98)); hb[...,:3]=TXK[...,::-1].clip(0,255); hb[...,3]=back
 save('hairback',hb)
 # 목덜미 머리: 얼굴에 가려지는 안쪽까지 색을 이어 붙임
 k_,tx_,ty_=LAYOUT['hair']; M_=np.float32([[k_,0,tx_],[0,k_,ty_]])
@@ -311,6 +311,7 @@ for y_ in range(200,1441,20):
     xs_=np.where(ha0[y_]>100)[0]; rig['contour']['half'].append([int(1038-xs_.min()),int(xs_.max()-1038)] if len(xs_) else [1,1])
 rig['faceScale']=k
 rig['layout']=LAYOUT
+rig['earAfter']='s_ahoge'
 rig['order']=['hairfill','body']+['s_'+n for n in STRANDS if STR[n][2]]+['hairback','earL','earR','head','diagFaceRight','diagFaceLeft','facebase','nosefront','diagNoseRight','diagNoseLeft','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']+['s_'+n for n in STRANDS if not STR[n][2]]
 json.dump(rig,open(OUT+'rig.json','w'),indent=1)
 print(json.dumps({k:(v['x'],v['y'],v['w'],v['h']) for k,v in rig['parts'].items()}))

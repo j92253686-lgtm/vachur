@@ -3,6 +3,7 @@
 import numpy as np, cv2, json, os, sys
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
 import diagonal as DG
+from hairtex import tex
 R0=os.path.join(HERE,'..','assets',''); SRC=os.path.join(HERE,'..','source','neko',''); OUT=os.path.join(R0,'neko','')
 K,TX,TY=2.5,-404.5,-45; OX=400; W,H=2800,2200      # 작업판은 머리좌표에서 x로 +OX
 rig={'size':[2000,2000],'parts':{}}; yy,xx=np.mgrid[0:H,0:W]
@@ -50,7 +51,10 @@ base=pm([(817,1010),(1263,1010),(1263,1500),(1430,1600),(1430,2150),(640,2150),(
 w=cv2.GaussianBlur(cv2.erode((sure&(yy<1890)).astype(np.uint8),E(25)).astype(np.float32),(0,0),9)
 edge=(yy<1500)&(sk[...,3]>0); w=np.where(edge,1,w)[...,None]
 nk=np.dstack([sk[...,:3]*w+far*(1-w),np.where(yy<1500,np.where(edge,sk[...,3],0),255*base)]).clip(0,255).astype(np.uint8)
-nk[~(cv2.dilate(base,E(5))>0)]=0; save('neck',nk)
+nk[~(base>0)|((yy<1500)&((xx<819+OX)|(xx>1259+OX)))]=0; 
+bad=(yy<1500)&(np.abs(xx-1038-OX)>195)&(((nk[...,:3].min(2)>205)&(nk[...,2].astype(int)-nk[...,0]<8))|(nk[...,:3].max(2)<55)); nk[cv2.dilate(bad.astype(np.uint8),E(5))>0]=0
+h=(base>0)&(yy>1290)&(yy<1500)&(np.abs(xx-1038-OX)<222)&(nk[...,3]<230); nk[h]=np.dstack([far*.0+np.array((104,98,116),np.float32),np.full((H,W),255,np.float32)]).astype(np.uint8)[h]
+save('neck',nk)
 # ---------- 눈 (오른쪽 그림 + 좌우 반전) ----------
 es=ld('eye'); es[700:]=0; eye=up(es); ea=eye[...,3]
 TP=[(620,388),(627,384),(634,380.5),(640,376),(646,373),(655,371.5),(665,372),(673,373.5),(686,374),(699,374.5)]
@@ -117,8 +121,8 @@ S={ # 뿌리->끝, 반폭, 뒤쪽 여부, 바탕에 남길 구간
  'bang4':([(545,190),(520,290),(518,370),(497,421)],12,0,.45),'bang5':([(558,220),(545,310),(540,380),(510,436)],12,0,.45),'bang6':([(598,200),(592,300),(575,375),(551,430)],13,0,.42),
  'bang7':([(626,190),(624,260),(605,350),(560,422)],10,0,.38),'loop':([(545,205),(541,270),(555,325),(603,418)],5,0,.55),
  'bangR1':([(650,190),(680,240),(692,320),(677,389)],8,0,.3),'bangR2':([(690,200),(708,300),(727,360),(724,395),(697,446)],10,0,.42),'crossR':([(720,270),(745,320),(780,345),(812,357)],3,0,.4),
- 'bangR3':([(740,190),(757,260),(745,340),(778,398)],10,0,.65),'sideR2':([(800,240),(825,300),(841,350),(841,392)],6,0,.3),'flyR2':([(798,228),(830,285),(864,313)],3,0,.15),'sideR3':([(790,250),(811,320),(808,360),(797,392)],7,0,.45),
- 'tipR':([(782,362),(795,412),(830,438)],10,1,0),'tipL':([(380,370),(358,413),(322,438)],10,1,0),'tipL2':([(384,398),(378,420),(364,433)],3,1,0),'tipR2':([(772,402),(777,424),(791,439)],3,1,0),
+ 'bangR3':([(740,190),(757,260),(745,340),(778,398)],10,0,.65),'sideR2':([(800,240),(825,300),(841,350),(841,392)],6,0,.3),'flyR2':([(798,228),(830,285),(864,313)],3,0,.15),'sideR3':([(790,250),(811,320),(808,360),(797,392)],7,0,.75),
+ 'tipR':([(782,362),(795,412),(830,438)],10,0,.2),'tipL':([(380,370),(358,413),(322,438)],10,0,.2),'tipL2':([(384,398),(378,420),(364,433)],3,1,0),'tipR2':([(772,402),(777,424),(791,439)],3,1,0),
  'nL1':([(390,408),(410,445),(407,472),(394,489)],6,1,0),'nL2':([(425,447),(428,475),(414,503)],6,1,0),'nL3':([(443,462),(441,500),(419,527)],9,1,0),'nL4':([(456,490),(457,520),(447,544)],4,1,0),'nL5':([(467,502),(468,535),(458,565)],5,1,0),'nL6':([(481,517),(488,550),(482,591)],7,1,0),
  'nR1':([(763,412),(744,455),(758,488)],6,1,0),'nR2':([(729,450),(726,475),(738,500)],6,1,0),'nR3':([(711,462),(712,492),(728,510)],9,1,0),'nR4':([(698,490),(697,520),(706,544)],4,1,0),'nR5':([(688,502),(685,535),(696,565)],5,1,0),'nR6':([(674,517),(664,550),(671,587)],7,1,0)}
 WITH={'crossL':'whiteL2','whiteL1':'whiteL2','loop':'bang6','crossR':'bangR2'}
@@ -143,11 +147,13 @@ for i in range(len(names)):   # 가닥에서 떨어져 나온 조각은 이웃�
     m=(lab==i+1).astype(np.uint8); k,cc,st,_=cv2.connectedComponentsWithStats(m)
     if k>2:
         big=1+int(np.argmax(st[1:,4])); sm=(m>0)&(cc!=big)&(st[cc,4]<.2*st[big,4]); lab=nearest(lab,sm|(al==0),sm)
+for q,tn,ex in ((((763,366),(802,366),(802,424),(763,424)),'tipR','tipR2'),(((338,372),(393,374),(403,382),(399,402),(374,417),(338,442)),'tipL','tipL2')):
+    m=poly(*q)&(lab>0)&(lab!=names.index(ex)+1)&(lab!=names.index('nR1' if tn=='tipR' else 'nL1')+1); m|=poly(*q)&(lab==0)&(al>0)&(yy>K*384+TY); lab[m]=names.index(tn)+1   # 귀 바깥쪽 머리는 귀 뒤 가닥으로
 if len(sys.argv)>1:
     c=np.random.RandomState(3).randint(70,255,(len(names)+1,3)); c[0]=(40,40,40); o=(c[lab]*.6+hair[...,:3]*.4).astype(np.uint8); o[al<8]=255; cv2.imwrite(sys.argv[1],cv2.resize(o[:1480,600:2200],None,fx=.9,fy=.9,interpolation=cv2.INTER_AREA))
 inner=cv2.distanceTransform((al>200).astype(np.uint8),cv2.DIST_L2,5)>14; base=lab==0; base_=cv2.dilate(base.astype(np.uint8),E(3))>0; low=np.zeros((H,W),bool); crops=[]
 def add(n,m,p0,p1,**ex):
-    near=cv2.dilate(m.astype(np.uint8),E(3))>0; fr=cv2.dilate(m.astype(np.uint8),E(23))>0; im=cut(hair,m|(near&(inner|base_))|(fr&inner)); x0,y0,x1,y1=bbox(im[...,3]); crops.append((n,im[y0:y1,x0:x1],x0,y0,p0,p1,ex))
+    near=cv2.dilate(m.astype(np.uint8),E(3))>0; fr=cv2.dilate(m.astype(np.uint8),E(23))>0; im=cut(hair,m|(near&(inner|base_))|(fr&inner)); dm=cv2.distanceTransform((~m).astype(np.uint8),cv2.DIST_L2,5); im[...,3]=(im[...,3]*np.where(inner,np.clip(1-(dm-1)/10,0,1),1)).astype(np.uint8); x0,y0,x1,y1=bbox(im[...,3]); crops.append((n,im[y0:y1,x0:x1],x0,y0,p0,p1,ex))
 hd=lambda q:[round(float(v),1) for v in (P(q)[0]-np.float32([OX,0]))]
 for i,n in enumerate(names):
     m=lab==i+1; p0,p1=(S[WITH.get(n,n)][0][0],S[WITH.get(n,n)][0][-1]) if n in S else PIV[n]; bk=S[n][2] if n in S else 0; keep=S[n][3] if n in S else .3
@@ -169,14 +175,15 @@ at[at[...,3]<3]=0; cv2.imwrite(OUT+'strands.png',at); print('atlas',AW,AH,len(cr
 # ---------- 받침(귀 뒤, 목덜미) ----------
 earA=np.maximum(oldpart('earL')[...,3],oldpart('earR')[...,3]); sil=((al>200)|(hA>200)|(earA>200)).astype(np.uint8)
 clos=cv2.morphologyEx(sil,cv2.MORPH_CLOSE,E(19)); g=cv2.dilate((earA>100).astype(np.uint8),E(281)); g[1110:]=0
-bk=((clos>0)&(g>0)&(yy>690)); bk&=(cv2.erode(clos,E(5))>0); hbk=np.zeros((H,W,4),np.uint8); hbk[...,:3]=(33,29,30); hbk[...,3]=cv2.GaussianBlur(bk.astype(np.uint8)*255,(0,0),1); save('hairback',hbk)
+bk=((clos>0)&(g>0)&(yy>690)); bk&=(cv2.erode(clos,E(5))>0); hbk=np.zeros((H,W,4),np.uint8); TX_=tex(W,H,1038+OX); hbk[...,:3]=TX_.clip(0,255); hbk[...,3]=cv2.GaussianBlur(bk.astype(np.uint8)*255,(0,0),1); save('hairback',hbk)
 hl=pre(cut(hair,low)); la=hl[...,3]; solid=cv2.morphologyEx(((la>200)|(cv2.erode((hA>200).astype(np.uint8),E(5))>0)|(earA>200)).astype(np.uint8),cv2.MORPH_CLOSE,E(17))
 dist,lb=cv2.distanceTransformWithLabels((la<200).astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); ys,xs=np.where(la>=200); tab=np.zeros((lb.max()+1,3),np.float32); tab[lb[ys,xs]]=hair[ys,xs,:3]
-fm=(solid>0)&(dist<170)&(yy>1040); save('hairfill',np.dstack([np.clip(cv2.GaussianBlur(tab[lb],(0,0),6)*.6,0,255),fm*255]).astype(np.uint8))
+fm=(solid>0)&(dist<170)&(yy>1040); save('hairfill',np.dstack([TX_.clip(0,255),fm*255]).astype(np.uint8))
 for d,nm in((1,'Right'),(-1,'Left')):
     for kind in('Face','Nose'):
         import shutil; n='diag'+kind+nm; q=old['parts'][n]; shutil.copy(R0+q['file'],OUT+n+'.png'); rig['parts'][n]=dict(q)
 rig['contour']=old['contour']; rig['faceScale']=old['faceScale']; st=['s_'+n for n in S]
 B_=[n for n in st if S[n[2:]][2]]; F_=[n for n in st if not S[n[2:]][2]]
-rig['order']=['hairfill','hoodback','neck','choker','hoodie']+B_+['hairback','earL','cuffL','s_cross','earR','head','diagFaceRight','diagFaceLeft','facebase','nosefront','diagNoseRight','diagNoseLeft','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair','s_catL','s_catR']+F_
+U_=['s_tipL','s_tipR','s_sideL2']; rig['earAfter']='s_catL'   # 가까운 쪽 귀는 이 앞에서 그림(옆머리 위)
+rig['order']=['hairfill','hoodback','neck','choker','hoodie']+B_+['hairback','earL','cuffL','s_cross','earR','head','diagFaceRight','diagFaceLeft','facebase','nosefront','diagNoseRight','diagNoseLeft','whiteL','whiteR','irisL','irisR','lidLL','lidLR','lidUL','lidUR','browL','browR','mouthin','mouth','hair']+U_+['s_catL','s_catR']+[n for n in F_ if n not in U_]
 json.dump(rig,open(OUT+'rig.json','w'),indent=1)
