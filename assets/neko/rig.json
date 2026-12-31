@@ -1192,31 +1192,31 @@
   },
   "diagFaceRight": {
    "file": "diagFaceRight.png",
-   "x": 602,
-   "y": 710,
-   "w": 871,
-   "h": 718
+   "x": 637,
+   "y": 807,
+   "w": 813,
+   "h": 621
   },
   "diagNoseRight": {
    "file": "diagNoseRight.png",
-   "x": 990,
-   "y": 941,
-   "w": 87,
-   "h": 205
+   "x": 982,
+   "y": 916,
+   "w": 103,
+   "h": 250
   },
   "diagFaceLeft": {
    "file": "diagFaceLeft.png",
-   "x": 605,
-   "y": 693,
-   "w": 872,
-   "h": 735
+   "x": 628,
+   "y": 807,
+   "w": 813,
+   "h": 621
   },
   "diagNoseLeft": {
    "file": "diagNoseLeft.png",
-   "x": 999,
-   "y": 934,
-   "w": 93,
-   "h": 212
+   "x": 991,
+   "y": 916,
+   "w": 104,
+   "h": 250
   }
  },
  "eyes": {

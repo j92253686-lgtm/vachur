@@ -366,12 +366,15 @@ export class Rig {
 
   // 대각선 얼굴 윤곽: 먼 쪽은 눈가가 들어가고 광대가 나오며, 가까운 쪽은 턱 모서리가 생김
   _contour(x, y, S) {
-    const c = this.rig.contour, right = x > HEAD.cx, i = clamp(Math.round((y - c.y0) / c.step), 0, c.half.length - 1);
-    const e = smooth(0.6, 1, Math.abs(x - HEAD.cx) / c.half[i][right ? 1 : 0]);
-    if (!e || !S.diag) return 0;
-    const g = (m, w) => Math.exp(-(((y - m) / w) ** 2));
-    const out = right === S.yaw > 0 ? -20 * g(890, 80) + 9 * g(1040, 60) : 8 * g(1165, 75);
-    return (right ? 1 : -1) * out * e * S.diag;
+    if (!S.diag) return 0;
+    const dx = x - HEAD.cx, right = dx > 0, g = (m, w) => Math.exp(-(((y - m) / w) ** 2));
+    const e = smooth(0.55, 1, Math.abs(dx) / Math.max(40, edgeAt(y)));
+    // 먼 쪽: 눈썹뼈 → 눈가 들어감 → 광대 → 볼 → 입 / 가까운 쪽: 턱 모서리
+    const out = right === S.yaw > 0
+      ? 5 * g(800, 45) - 17 * g(900, 58) + 15 * g(1035, 72) - 5 * g(1155, 50) + 5 * g(1235, 42)
+      : 16 * g(1140, 85);
+    const chin = 25 * Math.tanh(dx / 48) * Math.exp(-(((y - 1385) / 62) ** 2)); // 둥근 턱끝
+    return ((right ? 1 : -1) * out * e + chin) * S.diag;
   }
 
   _deform(part, S) {
@@ -447,6 +450,7 @@ export class Rig {
         // 입 벌리면 턱이 살짝 내려감
         const u = (x - M.cx) / 300;
         y += mo * 16 * smooth(M.y + 40, M.y + 130, y) * Math.max(0, 1 - u * u);
+        y -= S.diag * 12 * smooth(1370, 1430, y); // 뾰족한 턱끝을 살짝 둥글게
       } else if (k === 'white' || k === 'iris') {
         const e = this._eyeAt(s, x);
         const C = e.B - 0.12 * e.D;
@@ -476,11 +480,11 @@ export class Rig {
         }
         y -= (sm * 10 * u * u - sm * 2) * fk;
         x += sm * 6 * u * fk;
-        z += 10;
+        z += 34 - 40 * u * u; // 입은 이를 따라 둥글게 감김
       } else if (k === 'nosefront') {
         z += noseZ(x, y);
       } else if (k === 'diagNose') {
-        z += 62 * smooth(930, 1090, y);
+        z += 80 * smooth(900, 1085, y) * (1 - 0.5 * smooth(1105, 1150, y));
       }
       this._hp(S, x, y, z, 1, tmp);
       const cx = k === 'head' || k === 'diagFace' ? this._contour(b[i * 2], b[i * 2 + 1], S) : 0;
@@ -494,7 +498,7 @@ export class Rig {
     const hair = part.kind === 'strand' || part.kind === 'hair' || part.kind === 'hairback', body = part.kind === 'body';
     const yw = body ? S.yaw * 0.52 : S.yaw, pt = body ? 0 : S.pitch;
     const cy = Math.cos(yw), sy = Math.sin(yw), cp = Math.cos(pt), sp = Math.sin(pt), cr = Math.cos(S.roll), sr = Math.sin(S.roll);
-    const k = (hair ? 1.0 : body ? 0.8 : 0.72) * this.depth, sw = m.swing;
+    const k = (hair ? 1.0 : body ? 0.8 : 0.38) * this.depth, sw = m.swing;
     // 정면을 보는 면의 밝기 변화는 절반만 (고개를 돌려도 얼굴 전체가 어두워지지 않게)
     const fx = sy * cr + cy * sp * sr, fy = sy * sr - cy * sp * cr, fz = cy * cp;
     const front = 0.55 * (fx * LIGHT[0] + fy * LIGHT[1] + fz * LIGHT[2] - LIGHT[2]), hi = hair ? 1.45 : 1.035;
