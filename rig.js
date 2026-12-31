@@ -124,7 +124,8 @@ export class Rig {
       let k = kind;
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
-      const dens = { body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      if (/^(neck|choker|hoodie|hoodback)$/.test(name)) k = 'body';
+      const dens = { neck: 34, choker: 20, hoodie: 44, hoodback: 6, body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
       if (P.strand) { k = 'strand'; cols = Math.max(4, Math.min(12, Math.round(P.w / 28))); rows = Math.max(6, Math.min(22, Math.round(P.h / 28))); }
       else if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
@@ -133,7 +134,7 @@ export class Rig {
       else { cols = dens || 16; rows = Math.max(4, Math.round(cols * P.h / P.w)); }
       const mesh = this._mesh(P, cols, rows);
       // 정면 법선 (고개를 돌리면 이 법선을 돌려 밝기를 다시 계산)
-      const zf = k === 'body' ? bodyZ : /^(hair|hairback|strand)$/.test(k) ? (a, c) => hairZ(a, c, P.strand ? P.strand.back : k !== 'hair') : k === 'hairfill' || k === 'ear' || name.startsWith('diag') ? null : reliefZ;
+      const zf = k === 'body' ? bodyZ : /^(hair|hairback|strand)$/.test(k) ? (a, c) => hairZ(a, c, P.strand ? P.strand.back : k !== 'hair') : k === 'hairfill' || k === 'ear' || k === 'cuff' || (P.strand && P.strand.ear) || name.startsWith('diag') ? null : reliefZ;
       if (zf) { mesh.nr = new Float32Array(mesh.n * 3); for (let q = 0; q < mesh.n; q++) mesh.nr.set(normalOf(zf, mesh.base[q * 2], mesh.base[q * 2 + 1]), q * 3); }
       if (name.startsWith('diagFace')) k = 'diagFace';
       if (name.startsWith('diagNose')) k = 'diagNose';
@@ -262,16 +263,16 @@ export class Rig {
       ...q, dx, dy, len, L2: len * len,
       w: 2 * Math.PI * clamp(1.75 * Math.sqrt(300 / len), 1.2, 2.6) * (0.9 + 0.2 * rnd(12.9)), // 짧을수록 빠르게
       ph: rnd(78.2) * 6.28, soft: clamp(len / 330, 0.35, 1.5),
-      lift: q.back ? 0 : 20 + 45 * rnd(37.7), ux: dx / len, uy: dy / len,
+      lift: q.back || q.ear || q.cat ? 0 : 20 + 45 * rnd(37.7), ux: dx / len, uy: dy / len,
       ax: null, ay: 0, avx: 0, avy: 0, bx: 0, by: 0, bvx: 0, bvy: 0, d: [0, 0, 0, 0],
     };
   }
 
   _simStrand(m, S, dt) {
-    const r = [0, 0];
+    const r = [0, 0], zf = m.ear ? faceZ : hairZ;
     // 가닥 중간쯤이 가려는 위치를 용수철이 뒤따라감 (뿌리 쪽→끝 쪽 2단)
     const x = m.p0[0] + m.dx * 0.5, y = m.p0[1] + m.dy * 0.5;
-    this._hp(S, x, y, hairZ(x, y, m.back), 1, r);
+    this._hp(S, x, y, zf(x, y, m.back), 1, r);
     if (m.ax === null) { m.ax = m.bx = r[0]; m.ay = m.by = r[1]; }
     let left = Math.min(dt, 0.1);
     const w1 = m.w, w2 = m.w * 1.25;
@@ -288,9 +289,23 @@ export class Rig {
     const p = t * 1.5 - m.p0[0] * 0.004;
     const gust = 0.6 + 0.4 * Math.sin(t * 0.43);
     const wind = (Math.sin(p) * 7 + Math.sin(t * 2.7 + m.ph) * 3.5) * m.soft * gust;
+    if (m.cat) this._simCat(m, dt);
     const hang = -Math.sin(S.roll) * m.len * 0.3; // 기울이면 아래로 늘어짐
     m.d[0] = lim((m.ax - r[0]) * 0.6 * g); m.d[1] = lim((m.ay - r[1]) * 0.45 * g);
     m.d[2] = lim((m.bx - m.ax) * 0.8 * g + wind * g + hang); m.d[3] = lim((m.by - m.ay) * 0.5 * g + Math.sin(t * 1.9 + m.ph) * 1.5 * m.soft * g);
+  }
+
+  // 고양이 귀: 뿌리를 축으로 기울고, 가끔 쫑긋거림
+  _simCat(m, dt) {
+    if (m.next === undefined) { m.next = 2 + Math.random() * 3; m.tw = 1; m.ang = 0; }
+    m.next -= dt; if (m.next <= 0) { m.next = 2.5 + Math.random() * 5; m.tw = 0; }
+    m.tw = Math.min(1, m.tw + dt / 0.42);
+    const side = m.dx < 0 ? -1 : 1, p = this.p;
+    const flick = Math.sin(m.tw * Math.PI * 4) * (1 - m.tw) * 0.16;
+    // 놀라면(눈썹 올림·입 벌림) 서고, 웃거나 눈 감으면 옆으로 눕음
+    const mood = -0.05 * p.brow - 0.04 * p.mouthOpen + 0.05 * Math.max(0, p.mouthSmile) + 0.07 * (1 - (p.eyeL + p.eyeR) / 2);
+    const idle = Math.sin(this.t * 1.1 + side) * 0.012;
+    m.ang = (side * (flick + mood) + idle) * Math.min(1.5, this.sway + 0.2);
   }
 
   // 머리 회전(3D 근사) + 기울기 + 이동
@@ -348,7 +363,7 @@ export class Rig {
         let xb = HEAD.cx + ox * cr - oy * sr + S.bx;
         yb = 2150 + ox * sr + oy * cr + S.by;
         const x0 = b[i * 2];
-        const wn = (1 - smooth(1150, 1470, y)) * smooth(770, 830, x0) * (1 - smooth(1245, 1305, x0));
+        const wn = part.name.startsWith('hood') ? 0 : (1 - smooth(1150, 1470, y)) * smooth(770, 830, x0) * (1 - smooth(1245, 1305, x0));
         if (wn > 0) {
           this._hp(S, x0, y, 20, 1, tmp);
           xb += (tmp[0] - xb) * wn; yb += (tmp[1] - yb) * wn;
@@ -369,10 +384,21 @@ export class Rig {
       if (!m.swing) m.swing = new Float32Array(n);
       const m2 = part.sim, d = m2.d;
       this._simStrand(m2, S, this._dt);
+      if (m2.cat) {
+        const swing = clamp((d[0] + d[2] * 0.25) / m2.len, -0.2, 0.2);
+        for (let i = 0; i < n; i++) {
+          const x = b[i * 2], y = b[i * 2 + 1], t = clamp(((x - m2.p0[0]) * m2.dx + (y - m2.p0[1]) * m2.dy) / m2.L2, 0, 1.1);
+          const a = (m2.ang + swing) * smooth(0.05, 0.7, t), c = Math.cos(a), q = Math.sin(a), ox = x - m2.p0[0], oy = y - m2.p0[1];
+          const X = m2.p0[0] + ox * c - oy * q, Y = m2.p0[1] + ox * q + oy * c;
+          this._hp(S, X, Y, hairZ(x, y, 0), 1, tmp);
+          o[i * 2] = tmp[0]; o[i * 2 + 1] = tmp[1]; m.swing[i] = 0;
+        }
+        return;
+      }
       for (let i = 0; i < n; i++) {
         const x = b[i * 2], y = b[i * 2 + 1];
         const t = clamp(((x - m2.p0[0]) * m2.dx + (y - m2.p0[1]) * m2.dy) / m2.L2, 0, 1.1);
-        this._hp(S, x, y, hairZ(x, y, m2.back) + m2.lift * t, 1, tmp);
+        this._hp(S, x, y, m2.ear ? faceZ(x, y) : hairZ(x, y, m2.back) + m2.lift * t, 1, tmp);
         const a = t * t * (1.6 - 0.6 * t), c = t * t * t; // 뿌리는 고정, 끝으로 갈수록 크게
         const mx = d[0] * a + d[2] * c, my = d[1] * a + d[3] * c;
         const sag = (mx * mx + my * my) / (2 * m2.len * Math.max(t, 0.25)); // 휘면 그만큼 짧아짐(원호)
@@ -486,7 +512,7 @@ export class Rig {
     gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     const ox = 12 + S.yaw * 34, oy = 24 - S.pitch * 40; // 빛이 왼쪽 위에서 옴
     gl.uniform4f(this.loc.view, view[0], view[1], view[2] + ox * view[0], view[3] + oy * view[1]);
-    for (const q of this.parts) if (q.kind === 'hair' || (q.kind === 'strand' && !q.sim.back)) this._draw(q, 3);
+    for (const q of this.parts) if (q.kind === 'hair' || (q.kind === 'strand' && !q.sim.back && !q.sim.ear && !q.sim.cat)) this._draw(q, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.uniform4f(this.loc.view, ...view);
     // 얼굴 안쪽에만

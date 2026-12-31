@@ -8,7 +8,7 @@ const TEST = qs.has('test');
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
 
 // ---------- 설정 저장 ----------
-const DEF = { mirror: true, preview: false, sens: 1, sway: 1, depth: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
+const DEF = { char: 'neko', mirror: true, preview: false, sens: 1, sway: 1, depth: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
 let cfg = { ...DEF };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('vachur-cfg') || '{}')); } catch (e) {}
 const saveCfg = () => { try { localStorage.setItem('vachur-cfg', JSON.stringify(cfg)); } catch (e) {} };
@@ -18,7 +18,7 @@ const status = t => { if (t !== lastStatus) { lastStatus = t; $('status').textCo
 
 // ---------- 리그 ----------
 let rig;
-try { rig = new Rig($('stage')); } catch (e) { $('loading').textContent = '그래픽(WebGL)을 쓸 수 없어요: ' + e.message; throw e; }
+try { rig = new Rig($('stage'), (qs.get('char') || cfg.char) === 'classic' ? 'assets/' : 'assets/neko/'); } catch (e) { $('loading').textContent = '그래픽(WebGL)을 쓸 수 없어요: ' + e.message; throw e; }
 rig.lowRes = isMobile;
 const target = defaultParams();
 const P = rig.p;
@@ -59,6 +59,8 @@ function bindUI() {
   };
   const view = () => { rig.view.zoom = cfg.zoom; rig.view.offY = cfg.offY; rig.view.offX = cfg.offX; };
   bindRange('zoom', 'zoom', view); bindRange('offY', 'offY', view); bindRange('offX', 'offX', view); view();
+  $('char').value = cfg.char;
+  $('char').onchange = e => { cfg.char = e.target.value; saveCfg(); location.reload(); };
   bindRange('sens', 'sens');
   const look = () => { rig.sway = cfg.sway; rig.depth = cfg.depth; };
   bindRange('sway', 'sway', look); bindRange('depth', 'depth', look); look();
