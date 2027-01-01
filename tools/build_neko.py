@@ -32,7 +32,10 @@ def oldpart(n):
 head=oldpart('head'); hA=head[...,3]
 for n in('head','earL','earR'): save(n,oldpart(n))
 # ---------- 몸: 후드 / 초커 / 목 / 귀걸이 ----------
-bs=ld('body'); bs[715:775,1016:1070]=0; bod=up(bs)
+bs=ld('body'); bs[715:775,1016:1070]=0; n0,l0,s0,_=cv2.connectedComponentsWithStats((bs[...,3]>0).astype(np.uint8))
+for i in range(1,n0):
+    if s0[i,4]<60 or (s0[i,0]>950 and s0[i,4]<3000): bs[l0==i]=0   # 떠 있는 점
+bod=up(bs)
 cuff=poly((386,408),(416,408),(416,441),(386,441)); cross=poly((415,442),(456,442),(456,534),(415,534))
 ears_=cuff|cross; choke=poly((490,578),(664,578),(664,645),(490,645))&~ears_
 top=yy<(K*536+TY); hoodm=~choke&~(ears_&top&~((yy>K*533+TY)&(bod[...,3]>0)&(xx>K*452+TX+OX)))
@@ -54,7 +57,7 @@ nk=np.dstack([sk[...,:3]*w+far*(1-w),np.where(yy<1500,np.where(edge,sk[...,3],0)
 nk[~(base>0)|((yy<1500)&((xx<819+OX)|(xx>1259+OX)))]=0; 
 bad=(yy<1500)&(np.abs(xx-1038-OX)>195)&(((nk[...,:3].min(2)>205)&(nk[...,2].astype(int)-nk[...,0]<8))|(nk[...,:3].max(2)<55)); nk[cv2.dilate(bad.astype(np.uint8),E(5))>0]=0
 h=(base>0)&(yy>1290)&(yy<1500)&(np.abs(xx-1038-OX)<222)&(nk[...,3]<230); nk[h]=np.dstack([far*.0+np.array((104,98,116),np.float32),np.full((H,W),255,np.float32)]).astype(np.uint8)[h]
-save('neck',nk)
+nk[2050:]=0; save('neck',nk)
 # ---------- 눈 (오른쪽 그림 + 좌우 반전) ----------
 es=ld('eye'); es[700:]=0; eye=up(es); ea=eye[...,3]
 TP=[(620,388),(627,384),(634,380.5),(640,376),(646,373),(655,371.5),(665,372),(673,373.5),(686,374),(699,374.5)]

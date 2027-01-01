@@ -30,3 +30,6 @@
 - `assets/neko/` 고양이(기본값): `source/neko/` 5장 → `python tools/build_neko.py`
 - `assets/` 빨간 후드: `source/` 3장 → `python tools/build_parts.py`
 - 설정의 "캐릭터"에서 바꿔요. 주소 뒤에 `?char=classic`을 붙여도 돼요.
+
+## 옆면
+`source/turn_left.png`(왼쪽을 보는 머리 그림)가 기준이에요. 파츠를 다시 만든 뒤에는 `python tools/build_turn.py`도 실행해요. 오른쪽은 좌우 반전으로 만들어요.
