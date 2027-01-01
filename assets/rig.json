@@ -1235,31 +1235,31 @@
   },
   "diagFaceRight": {
    "file": "diagFaceRight.png",
-   "x": 679,
-   "y": 807,
-   "w": 659,
-   "h": 563
+   "x": 680,
+   "y": 806,
+   "w": 658,
+   "h": 566
   },
   "diagNoseRight": {
    "file": "diagNoseRight.png",
-   "x": 982,
-   "y": 916,
-   "w": 103,
-   "h": 250
+   "x": 983,
+   "y": 939,
+   "w": 97,
+   "h": 227
   },
   "diagFaceLeft": {
    "file": "diagFaceLeft.png",
    "x": 739,
-   "y": 807,
-   "w": 659,
-   "h": 563
+   "y": 806,
+   "w": 658,
+   "h": 566
   },
   "diagNoseLeft": {
    "file": "diagNoseLeft.png",
-   "x": 991,
-   "y": 916,
-   "w": 104,
-   "h": 250
+   "x": 996,
+   "y": 937,
+   "w": 99,
+   "h": 229
   },
   "turnHeadLeft": {
    "file": "turn/turnHeadLeft.png",
@@ -1302,6 +1302,20 @@
    "y": 1044,
    "w": 512,
    "h": 517
+  },
+  "turnBurnLeft": {
+   "file": "turn/burnClassicLeft.png",
+   "x": 1272,
+   "y": 817,
+   "w": 122,
+   "h": 223
+  },
+  "turnBurnRight": {
+   "file": "turn/burnClassicRight.png",
+   "x": 682,
+   "y": 817,
+   "w": 122,
+   "h": 223
   }
  },
  "eyes": {
@@ -1897,6 +1911,8 @@
   "turnHeadRight",
   "turnEarLeft",
   "turnEarRight",
+  "turnBurnLeft",
+  "turnBurnRight",
   "diagFaceRight",
   "diagFaceLeft",
   "facebase",

@@ -109,7 +109,7 @@ void main(){ v_uv=a_uv; v_sh=a_sh; vec2 p=a_pos*u_view.xy+u_view.zw; gl_Position
 // u_mode 0:일반 1:눈동자(흰자로 자름) 2:마스크 3:그림자 모양
 const FS = `
 precision mediump float; varying vec2 v_uv; varying float v_sh;
-uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode; uniform float u_a;
+uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode; uniform float u_a; uniform float u_hair;
 void main(){
   vec4 c;
   if(u_mode>2.5){ c=vec4(0.0,0.0,0.0,texture2D(u_tex,v_uv).a); }
@@ -119,7 +119,7 @@ void main(){
     else c=texture2D(u_tex,v_uv);
     // 어두운 쪽은 살짝 붉게 (피부·머리에 자연스러운 그늘)
     float d=max(0.0,1.0-v_sh);
-    c.rgb=min(c.rgb*vec3(1.0-d*0.62,1.0-d*1.15,1.0-d*1.02)*max(1.0,v_sh)+c.a*max(0.0,v_sh-1.05)*vec3(0.10,0.10,0.12),vec3(c.a));
+    c.rgb=min(c.rgb*mix(vec3(1.0-d*0.62,1.0-d*1.15,1.0-d*1.02),vec3(1.0-d*0.8),u_hair)*max(1.0,v_sh)+c.a*max(0.0,v_sh-1.05)*vec3(0.10,0.10,0.12),vec3(c.a));
   }
   gl_FragColor=c*u_a;
 }`;
@@ -190,7 +190,7 @@ export class Rig {
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
       if (/^(neck|choker|hoodie|hoodback)$/.test(name)) k = 'body';
-      const dens = { turnHeadLeft: 56, turnHeadRight: 56, turnEarLeft: 10, turnEarRight: 10, turnNeckLeft: 16, turnNeckRight: 16, neck: 34, choker: 20, hoodie: 110, hoodback: 6, body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      const dens = { turnHeadLeft: 56, turnHeadRight: 56, turnBurnLeft: 8, turnBurnRight: 8, turnEarLeft: 10, turnEarRight: 10, turnNeckLeft: 16, turnNeckRight: 16, neck: 34, choker: 20, hoodie: 110, hoodback: 6, body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
       if (P.strand) { k = 'strand'; cols = Math.max(4, Math.min(12, Math.round(P.w / 28))); rows = Math.max(6, Math.min(22, Math.round(P.h / 28))); }
       else if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
@@ -242,7 +242,7 @@ export class Rig {
       pos: gl.getAttribLocation(pr, 'a_pos'), uv: gl.getAttribLocation(pr, 'a_uv'),
       view: gl.getUniformLocation(pr, 'u_view'), tex: gl.getUniformLocation(pr, 'u_tex'),
       mask: gl.getUniformLocation(pr, 'u_mask'), shift: gl.getUniformLocation(pr, 'u_shift'),
-      mode: gl.getUniformLocation(pr, 'u_mode'), a: gl.getUniformLocation(pr, 'u_a'),
+      mode: gl.getUniformLocation(pr, 'u_mode'), a: gl.getUniformLocation(pr, 'u_a'), hair: gl.getUniformLocation(pr, 'u_hair'),
     };
   }
 
@@ -308,14 +308,14 @@ export class Rig {
     const p = this.p;
     const yaw = clamp(p.yaw, -1, 1) * LIMIT.yaw;
     const pitch = clamp(p.pitch, -1, 1) * LIMIT.pitch;
-    const roll = clamp(p.roll, -1, 1) * LIMIT.roll;
+    const roll = clamp(p.roll, -1, 1) * LIMIT.roll + clamp(p.yaw, -1, 1) * 0.022; // 돌릴 때 고개가 살짝 같이 기욺
     const breath = Math.sin(this.t * Math.PI * 2 / 4.2);
     const bs = 1 + 0.006 * breath;
     const turn = clamp(p.yaw, -1, 1);
     const S = {
       yaw, pitch, turn, diag: smooth(0.12, 0.85, Math.abs(turn)), nose: smooth(0.2, 0.34, Math.abs(turn)),
       cy: Math.cos(yaw), sy: Math.sin(yaw), cp: Math.cos(pitch), sp: Math.sin(pitch), roll,
-      tx: p.posX * 46 + yaw * 8, ty: p.posY * 26 - (2000 - PIVOT.y) * (bs - 1) - Math.abs(yaw) * 6,
+      tx: p.posX * 46 + yaw * 8, ty: p.posY * 26 - (2000 - PIVOT.y) * (bs - 1) + Math.abs(yaw) * 14,
       bx: p.posX * 16 + yaw * 14, by: p.posY * 8, bs, lean: roll * 0.12,
     };
     return S;
@@ -329,7 +329,7 @@ export class Rig {
       ...q, dx, dy, len, L2: len * len,
       w: 2 * Math.PI * clamp(1.75 * Math.sqrt(300 / len), 1.2, 2.6) * (0.9 + 0.2 * rnd(12.9)), // 짧을수록 빠르게
       ph: rnd(78.2) * 6.28, soft: clamp(len / 330, 0.35, 1.5),
-      lift: q.back || q.ear || q.cat ? 0 : 6 + 18 * rnd(37.7), ux: dx / len, uy: dy / len,
+      lift: q.back || q.ear || q.cat ? 0 : 12, ux: dx / len, uy: dy / len,
       ax: null, ay: 0, avx: 0, avy: 0, bx: 0, by: 0, bvx: 0, bvy: 0, d: [0, 0, 0, 0],
     };
   }
@@ -377,9 +377,11 @@ export class Rig {
   // 머리 회전(3D 근사) + 기울기 + 이동
   // kind: 'face' 이목구비, 'head' 머리 윤곽, 'hair'/'low' 머리카락, 'near' 귀, 'neck' 고정
   _hp(S, x, y, z, rollK, out, kind = 'face', bump = 0) {
-    const dx = x - HEAD.cx, dy = y - AXIS_Y;
+    const dx = x - HEAD.cx;
     const xr = turnX(kind, dx, y, S, bump);
-    const zr = z - 0.35 * dx * S.sy;
+    // 원근: 먼 쪽 이목구비는 눈높이를 향해 조금 모임
+    if (kind === 'face') { const q = clamp(dx * Math.sign(S.turn) / 400, -1, 1); y = AXIS_Y + (y - AXIS_Y) * (1 - Math.abs(S.turn) * (q > 0 ? 0.075 : 0.02) * q); }
+    const dy = y - AXIS_Y, zr = z - 0.35 * dx * S.sy;
     const yr = dy * S.cp - zr * S.sp;
     const x1 = HEAD.cx + xr, y1 = AXIS_Y + yr;
     const r = S.roll * rollK, cr = Math.cos(r), sr = Math.sin(r);
@@ -402,7 +404,7 @@ export class Rig {
   // 2번(옆면) 그림 레이어: 완전히 돌리면 그림 그대로, 중간에서는 정면 윤곽 쪽으로 되돌려 겹침
   _deformTurn(part, S) {
     const m = part.mesh, b = m.base, o = m.pos, n = m.n, t = Math.abs(S.turn), mm = part.name.endsWith('Right') ? -1 : 1, tmp = [0, 0];
-    const neck = part.kind === 'turnNeck', ear = part.kind === 'turnEar';
+    const neck = part.kind === 'turnNeck', ear = part.kind === 'turnEar' || part.kind === 'turnBurn';
     if (!m.src) { m.src = new Float32Array(n); for (let i = 0; i < n; i++) { const X = (b[i * 2] - HEAD.cx) * mm; m.src[i] = neck ? X : ear ? 340 + (X - 253) / 1.176 : invHead(X, b[i * 2 + 1]); } }
     const mo = clamp(this.p.mouthOpen, 0, 1), M = this.mouth;
     for (let i = 0; i < n; i++) {
@@ -566,6 +568,7 @@ export class Rig {
     at(m.pb, this.loc.pos, 2); at(m.ub, this.loc.uv, 2); at(m.sb, this.loc.sh, 1);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, part.tex);
     gl.uniform1f(this.loc.mode, mode);
+    gl.uniform1f(this.loc.hair, /^(strand|hair)/.test(part.kind) ? 1 : 0);
     gl.uniform1f(this.loc.a, part.fade === undefined ? 1 : part.fade);
     if (mode === 1) {
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, part.maskTex);
@@ -660,7 +663,7 @@ export class Rig {
     for (const part of this.parts) {
       if (part.name === this.rig.earAfter) { later.sort((a, c) => (c.kind === 'ear' || c.kind === 'turnEar') - (a.kind === 'ear' || a.kind === 'turnEar')); for (const q of later) if (q.fade !== 0) this._draw(q, 0); later.length = 0; }
       const es = part.kind === 'ear' || part.kind === 'cuff' ? part.side : part.name === 's_cross' ? 'L' : null;
-      if (es === nearSide || part.kind === 'turnEar') { later.push(part); continue; }
+      if (es === nearSide || part.kind === 'turnEar' || part.kind === 'turnBurn') { later.push(part); continue; }
       if (part.name === 'hair' && this.depth > 0) this._hairShadow(S, view, W, H);
       if (part.fade === 0) continue;
       this._draw(part, part.kind === 'iris' ? 1 : 0);

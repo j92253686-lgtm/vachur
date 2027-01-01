@@ -19,9 +19,10 @@ def up(m):
 def pm(q,b=.9): m=np.zeros((H,W),np.uint8); cv2.fillPoly(m,[np.int32(P(q)*16)],255,cv2.LINE_AA,4); return cv2.GaussianBlur(m,(0,0),b)
 headq=L+[(x,y) for x,y in JAW[::-1]]+ [(690,455),(700,420),(711,389),(750,378)]+Rr[::-1]
 thin=lambda m:cv2.erode(m,np.ones((5,5),np.uint8))   # 바탕 흰색이 묻은 가장자리 제거
-em=thin(pm(ear)).astype(np.float32); hm=thin(np.maximum(pm(headq),pm(ear))).astype(np.float32)
+em=thin(pm(ear)).astype(np.float32); hm=thin(pm(headq)).astype(np.float32)
 # 얼굴 쪽 귀 경계는 피부에 스며들게
 inner=np.zeros((H,W),np.uint8); cv2.polylines(inner,[np.int32(P([(711,387),(703,408),(697,428),(691,444),(686,456),(685,464)]))],False,255,9); ins=cv2.distanceTransform(255-inner,cv2.DIST_L2,5)
+hm=np.maximum(hm,em*(ins<30))   # 이음새 밑받침
 em=em*np.clip((ins-4)/16,0,1)
 neck=[(480,560),(480,640),(472,690),(470,720),(684,720),(684,690),(671,640),(671,575),(675,540),(681,505),(688,486),(695,468),(686,450),(600,520)]
 nm=thin(pm(neck)).astype(np.float32); yy=np.mgrid[0:H,0:W][0]; nm*=np.clip((TY+K*672-yy)/90,0,1)
@@ -37,13 +38,29 @@ neckonly=up(np.zeros((H,W),np.uint8))[...,:3]; bad=cv2.dilate((pm(headq)>20).ast
 _,lb=cv2.distanceTransformWithLabels((~okm).astype(np.uint8),cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL); y_,x_=np.where(okm); tb=np.zeros((lb.max()+1,3),np.float32); tb[lb[y_,x_]]=neckonly[y_,x_]
 fl=cv2.GaussianBlur(tb[lb],(0,0),12); w_=cv2.GaussianBlur(bad.astype(np.float32),(0,0),5)[...,None]; NK=(neckonly*(1-w_)+fl*w_).clip(0,255).astype(np.uint8)
 save('turnHead',hm,0); save('turnEar',em,0); save('turnNeck',nm,0)
+# 귀 앞 잔머리: 머리카락과 귀 사이가 비어 보이지 않게
+def burn(col,edge,hi):
+    o=np.zeros((H,W,4),np.float32); S=4
+    def lock(p,w):
+        nonlocal o
+        q=P(p); t=np.linspace(0,1,40)[:,None]; c=(1-t)**3*q[0]+3*(1-t)**2*t*q[1]+3*(1-t)*t*t*q[2]+t**3*q[3]; n=np.gradient(c,axis=0); n=np.stack([-n[:,1],n[:,0]],1)/np.linalg.norm(n,axis=1,keepdims=True)
+        r=(w*(1-t)**.75)
+        for k,cl in((1.0,edge),(.74,col)):
+            m=np.zeros((H,W),np.uint8); cv2.fillPoly(m,[np.int32(np.vstack([c+n*r*k,(c-n*r*k)[::-1]])*16)],255,cv2.LINE_AA,4); a=(m/255.)[...,None]; o=o*(1-a)+np.dstack([np.full((H,W),v,np.float32) for v in (*cl,255)])*a
+        m=np.zeros((H,W),np.uint8); cv2.polylines(m,[np.int32((c+n*r*.2)[2:30]*16)],False,255,2,cv2.LINE_AA,4); a=(m/255.*.55)[...,None]; o[...,:3]=o[...,:3]*(1-a)+np.array(hi,np.float32)*a
+    lock([(722,352),(722,382),(712,402),(704,424)],13); lock([(706,350),(709,385),(699,415),(686,446)],15); lock([(690,350),(697,380),(690,402),(678,424)],12)
+    o[...,3]*=np.clip((yy-(TY+K*352))/40,0,1); return o.clip(0,255).astype(np.uint8)
+def saveburn(n,o):
+    y_,x_=np.where(o[...,3]>2); x0,y0,x1,y1=x_.min()-2,y_.min()-2,x_.max()+3,y_.max()+3; c=o[y0:y1,x0:x1]; w=int(x1-x0)
+    cv2.imwrite(OUT+n+'Left.png',c); cv2.imwrite(OUT+n+'Right.png',c[:,::-1]); return {'turnBurnLeft':(n+'Left.png',int(x0),int(y0),w,int(y1-y0)),'turnBurnRight':(n+'Right.png',int(2*CX-x1),int(y0),w,int(y1-y0))}
+BN={'turn/':saveburn('burnClassic',burn((16,14,14),(4,3,3),(150,140,146))),'../turn/':saveburn('burnNeko',burn((47,41,42),(14,11,11),(112,102,104)))}
 ys=np.arange(200,1441,20); near=Rr+[(737,395),(716,420),(700,445)]+JAW
 def tab(q): q=P(q); i=np.argsort(q[:,1]); return np.interp(ys,q[i,1],q[i,0])-CX
 tl,tr=tab(L),tab(near)
 for f,pre in((R+'assets/rig.json','turn/'),(R+'assets/neko/rig.json','../turn/')):
     r=json.load(open(f)); od=[o for o in r['order'] if not o.startswith('turn')]
-    for n,(fi,x,y,w,h) in parts.items(): r['parts'][n]=dict(file=pre+fi,x=x,y=y,w=w,h=h)
+    for n,(fi,x,y,w,h) in {**parts,**BN[pre]}.items(): r['parts'][n]=dict(file=pre+fi,x=x,y=y,w=w,h=h)
     i=od.index('neck' if 'neck' in od else 'body')+1; od[i:i]=['turnNeckLeft','turnNeckRight']
-    i=od.index('head')+1; od[i:i]=['turnHeadLeft','turnHeadRight','turnEarLeft','turnEarRight']
+    i=od.index('head')+1; od[i:i]=['turnHeadLeft','turnHeadRight','turnEarLeft','turnEarRight','turnBurnLeft','turnBurnRight']
     r['order']=od; r['turn']=dict(y0=200,step=20,far=[round(float(-v),1) for v in tl],near=[round(float(v),1) for v in tr]); json.dump(r,open(f,'w'),indent=1)
     print([(int(y),int(-l),int(n)) for y,l,n in zip(ys[::6],tl[::6],tr[::6])])

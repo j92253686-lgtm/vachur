@@ -252,9 +252,11 @@ function updateTargets(dt, now) {
 
 function smoothParams(dt) {
   const rates = { eyeL: 28, eyeR: 28, mouthOpen: 22, gazeX: 14, gazeY: 14, brow: 12, mouthSmile: 10 };
+  // 고개보다 눈이 먼저 움직임
+  const lead = clamp((target.yaw - P.yaw) * 0.9, -0.6, 0.6);
   for (const k of Object.keys(target)) {
     const r = rates[k] || 11;
-    P[k] += (target[k] - P[k]) * (1 - Math.exp(-dt * r));
+    P[k] += ((k === 'gazeX' ? clamp(target[k] + lead, -1, 1) : target[k]) - P[k]) * (1 - Math.exp(-dt * r));
   }
 }
 
