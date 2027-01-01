@@ -8,7 +8,7 @@ const TEST = qs.has('test');
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
 
 // ---------- 설정 저장 ----------
-const DEF = { char: 'neko', mirror: true, preview: false, sens: 1, sway: 1, depth: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
+const DEF = { char: 'neko', full: true, mirror: true, preview: false, sens: 1, sway: 1, depth: 1, mouthMode: 'cam', micSens: 1.4, bg: '#00ff00', zoom: 1, offY: 0, offX: 0, camId: '' };
 let cfg = { ...DEF };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('vachur-cfg') || '{}')); } catch (e) {}
 const saveCfg = () => { try { localStorage.setItem('vachur-cfg', JSON.stringify(cfg)); } catch (e) {} };
@@ -59,6 +59,10 @@ function bindUI() {
   };
   const view = () => { rig.view.zoom = cfg.zoom; rig.view.offY = cfg.offY; rig.view.offX = cfg.offX; };
   bindRange('zoom', 'zoom', view); bindRange('offY', 'offY', view); bindRange('offX', 'offX', view); view();
+  // 전신/상반신, 뒤돌기
+  const frame = () => { rig.view.full = cfg.full; $('viewBtn').textContent = cfg.full ? '상반신' : '전신'; }; frame();
+  $('viewBtn').onclick = () => { cfg.full = !cfg.full; frame(); saveCfg(); };
+  $('backBtn').onclick = () => { if (!rig.profile) return; rig.profile.goBack = !rig.profile.goBack; $('backBtn').classList.toggle('on', rig.profile.goBack); };
   $('char').value = cfg.char;
   $('char').onchange = e => { cfg.char = e.target.value; saveCfg(); location.reload(); };
   bindRange('sens', 'sens');
@@ -90,6 +94,8 @@ function bindUI() {
     const k = e.key.toLowerCase();
     if (k === 'h') setUiHidden(!document.body.classList.contains('ui-hidden'));
     if (k === 'c') tracker.calibrate();
+    if (k === 'f') $('viewBtn').click();
+    if (k === 'r' && !e.ctrlKey && !e.metaKey) $('backBtn').click();
     if (k === 'g') applyBg('#00ff00');
     if (k === 'b') applyBg('#0047ff');
     if (k === 't') applyBg('transparent');
@@ -278,6 +284,7 @@ async function main() {
     $('loading').textContent = '로드 실패: ' + e.message;
     return;
   }
+  if (!rig.full) { $('viewBtn').style.display = $('backBtn').style.display = 'none'; }
   $('loading').classList.add('hidden');
   status('터치/마우스 모드 · 카메라를 켜면 얼굴 트래킹');
   if (isMobile) $('panel').classList.remove('open');

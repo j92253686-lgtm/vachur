@@ -16,7 +16,7 @@ al=np.where(bg,0,255).astype(np.float32); ea=np.clip((250-g.astype(np.float32))/
 n,lab,st,_=cv2.connectedComponentsWithStats((al>100).astype(np.uint8)); al[lab!=1+int(np.argmax(st[1:,4]))]=0
 col=a.astype(np.float32); e_=edge[...,None]; col=np.where(e_,np.clip((col-255*(1-ea[...,None]))/np.maximum(ea[...,None],.05),0,255),col)
 # 피부색을 정면 그림 톤에 맞춤
-sk=np.clip((col[...,2]-col[...,0]-8)/22,0,1)*np.clip((col.min(2)-95)/60,0,1); col=np.clip(col+np.array([13,2,-5],np.float32)*soft(sk,1.5)[...,None]*1.0,0,255)
+sk=np.clip((col[...,2]-col[...,0]-8)/22,0,1)*np.clip((col.min(2)-95)/60,0,1); col=np.clip(col+np.array([0,0,0],np.float32)*soft(sk,1.5)[...,None]*1.0,0,255)
 lum=col@np.array([.114,.587,.299],np.float32)
 # ---------- 마스크 ----------
 strand=poly((425,500),(490,560),(482,640),(474,700),(469,745),(449,747),(453,660),(448,560))

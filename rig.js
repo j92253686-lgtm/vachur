@@ -109,7 +109,7 @@ void main(){ v_uv=a_uv; v_sh=a_sh; vec2 p=a_pos*u_view.xy+u_view.zw; gl_Position
 // u_mode 0:일반 1:눈동자(흰자로 자름) 2:마스크 3:그림자 모양
 const FS = `
 precision mediump float; varying vec2 v_uv; varying float v_sh;
-uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode; uniform float u_a; uniform float u_hair;
+uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec2 u_shift; uniform float u_mode; uniform float u_a; uniform float u_hair; uniform vec3 u_tone;
 void main(){
   vec4 c;
   if(u_mode>2.5){ c=vec4(0.0,0.0,0.0,texture2D(u_tex,v_uv).a); }
@@ -120,6 +120,8 @@ void main(){
     // 어두운 쪽은 살짝 붉게 (피부·머리에 자연스러운 그늘)
     float d=max(0.0,1.0-v_sh);
     c.rgb=min(c.rgb*mix(vec3(1.0-d*0.62,1.0-d*1.15,1.0-d*1.02),vec3(1.0-d*0.8),u_hair)*max(1.0,v_sh)+c.a*max(0.0,v_sh-1.05)*vec3(0.10,0.10,0.12),vec3(c.a));
+    // 얼굴 피부를 전신 그림의 따뜻한 톤에 맞춤
+    vec3 q=c.rgb/max(c.a,0.02); c.rgb=min(c.rgb*mix(vec3(1.0),u_tone,smoothstep(0.012,0.05,q.r-q.b)*smoothstep(0.3,0.7,q.g)),vec3(c.a));
   }
   gl_FragColor=c*u_a;
 }`;
@@ -154,15 +156,116 @@ const FS3 = `precision mediump float; varying vec2 v; uniform sampler2D u_tex; u
 // 안쪽 색만 섞고 윤곽은 중간에 비치지 않게 바로 넘김
 void main(){ vec4 a=texture2D(u_tex,v),b=texture2D(u_b,v),c=mix(a,b,smoothstep(0.25,0.75,u_a)); gl_FragColor=vec4(c.rgb/max(c.a,0.004),1.0)*mix(a.a,b.a,smoothstep(0.45,0.55,u_a)); }`;
 
+const WHITE = [1, 1, 1];
+// 몸이 움직이는 양은 골반에서 발로 갈수록 0
+const footFade = y => 1 - smooth(3000, 8300, y);
+// 대응점 지도(격자)에 따라 정점을 옮김. mir: 좌우를 뒤집어 읽음
+function warpGrid(pos, n, M, k, S, mir) {
+  if (!M || k < 0.002) return;
+  const F = M.d, nx = M.nx, ny = M.ny, sg = mir ? -1 : 1;
+  for (let i = 0; i < n; i++) {
+    const px = pos[i * 2], py = pos[i * 2 + 1], u = clamp(((mir ? 2 * HEAD.cx - px : px) - M.x) / M.step, 0, nx - 1.001), v = clamp((py - M.y) / M.step, 0, ny - 1.001);
+    const a = Math.floor(u), b = Math.floor(v), fx = u - a, fy = v - b, q = (b * nx + a) * 2, r = q + nx * 2;
+    const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy;
+    pos[i * 2] = px + sg * k * (F[q] * w0 + F[q + 2] * w1 + F[r] * w2 + F[r + 2] * w3);
+    pos[i * 2 + 1] = py + k * (F[q + 1] * w0 + F[q + 3] * w1 + F[r + 1] * w2 + F[r + 3] * w3);
+  }
+}
+// 꼬리: 중심선을 따라 마디마다 조금씩 휘어 물결침
+class Tail {
+  constructor(rig, D, tex) {
+    this.rig = rig; const P = D.path, pts = [], N = 32; this.part = { name: 'tail', kind: 'fbody', P: D.part, tex, mesh: rig._mesh(D.part, 22, 36) };
+    const cr = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+    for (let i = 0; i <= N; i++) { const f = i / N * (P.length - 1), j = Math.min(P.length - 2, Math.floor(f)), g = k => P[clamp(k, 0, P.length - 1)], t = f - j; pts.push([0, 1].map(c => cr(g(j - 1)[c], g(j)[c], g(j + 1)[c], g(j + 2)[c], t))); }
+    this.N = N; this.seg = []; this.root = P[0];
+    for (let i = 0; i < N; i++) { const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1]; this.seg.push({ a: Math.atan2(dy, dx), l: Math.hypot(dx, dy) }); }
+    const m = this.part.mesh; this.bind = new Float32Array(m.n * 3);
+    for (let i = 0; i < m.n; i++) { // 가장 가까운 마디에 묶음
+      const x = m.base[i * 2], y = m.base[i * 2 + 1]; let best = 1e18;
+      for (let j = 0; j < N; j++) {
+        const q = this.seg[j], c = Math.cos(q.a), w = Math.sin(q.a), ox = x - pts[j][0], oy = y - pts[j][1], al = ox * c + oy * w, t = clamp(al / q.l, j ? 0 : -9, j < N - 1 ? 1 : 9), ex = ox - c * t * q.l, ey = oy - w * t * q.l, d = ex * ex + ey * ey;
+        if (d < best) { best = d; this.bind[i * 3] = j + clamp(t, 0, 0.9999); this.bind[i * 3 + 1] = ex * c + ey * w + (t < 0 || t > 1 ? t * q.l - clamp(t, 0, 1) * q.l : 0); this.bind[i * 3 + 2] = -ex * w + ey * c; }
+      }
+    }
+    this.v = 0; this.b = 0; this.last = null; this.flick = 9; this.next = 4;
+  }
+  step(S, dt) {
+    const x = S.bx + S.roll * 260; if (this.last === null) this.last = x;
+    const vel = dt > 0 ? clamp((x - this.last) / dt, -900, 900) : 0; this.last = x;
+    for (let left = Math.min(dt, 0.1); left > 1e-6;) { const h = Math.min(left, 1 / 120); left -= h; this.v += (-22 * this.b - 3.2 * this.v + vel * 0.012) * h; this.b += this.v * h; }
+    this.next -= dt; if (this.next <= 0) { this.next = 5 + Math.random() * 7; this.flick = 0; } this.flick += dt;
+  }
+  draw(rx, ry, sx) {
+    const R = this.rig, gl = R.gl, N = this.N, t = R.t, m = this.part.mesh, o = m.pos, X = [], Y = [], A = [], g = Math.min(1.5, 0.25 + R.sway * 0.75);
+    const fl = this.flick < 1.4 ? Math.sin(this.flick * 9) * Math.exp(-this.flick * 2.2) * 0.5 : 0;
+    let x = 0, y = 0;
+    for (let i = 0; i < N; i++) {
+      const u = i / N, w = Math.pow(u, 1.25);
+      const a = this.seg[i].a + g * ((Math.sin(t * 1.35 - u * 2.6) * 0.2 + Math.sin(t * 0.53 + 1 - u * 1.4) * 0.13) * w + this.b * w + fl * u * u * u);
+      X.push(x); Y.push(y); A.push(a); x += Math.cos(a) * this.seg[i].l; y += Math.sin(a) * this.seg[i].l;
+    }
+    for (let i = 0; i < m.n; i++) {
+      const s = this.bind[i * 3], j = Math.floor(s), f = s - j, e = this.bind[i * 3 + 1], d = this.bind[i * 3 + 2], a0 = A[j];
+      // 방향은 이웃 마디와 섞어 매끈하게
+      const k = f < 0.5 ? Math.max(0, j - 1) : Math.min(N - 1, j + 1), a = a0 + (A[k] - a0) * Math.abs(f - 0.5) * 0.999 - (this.seg[k].a - this.seg[j].a) * Math.abs(f - 0.5) * 0.999;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c = Math.cos(a), w = Math.sin(a), l = this.seg[j].l * f;
+      o[i * 2] = rx + sx * (X[j] + c0 * l + c * e - w * d); o[i * 2 + 1] = ry + Y[j] + s0 * l + w * e + c * d;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, o); R._draw(this.part, 0);
+  }
+}
+
 // ---------- 완전한 옆모습 (그림 좌표에서 움직인 뒤 화면 좌표로 옮김) ----------
 class Profile {
   constructor(rig, data, texs) {
     this.rig = rig; this.d = data; this.mix = 0; this.g = 0; this.on = false; this.sign = -1;
     this.a = { p: 0, v: 0, q: 0, w: 0, last: null }; this.tw = 1; this.next = 3;
-    const grid = { baseL: [60, 110], baseR: [60, 110], bangsL: [26, 18], bangsR: [26, 18], white: [18, 12], iris: [18, 12], lidU: [26, 8], lidL: [22, 8], mouth: [16, 10], cross: [4, 8] };
+    const grid = { baseL: [60, 110], baseR: [60, 110], bangsL: [26, 18], bangsR: [26, 18], white: [18, 12], iris: [18, 12], lidU: [26, 8], lidL: [22, 8], mouth: [16, 10], cross: [4, 8], Slow: [18, 50], Stop: [28, 50], Sskin: [8, 8] };
     this.p = {};
     for (const n of Object.keys(data.parts)) { const P = data.parts[n]; this.p[n] = { name: n, kind: 'side', P, tex: texs[P.file], mesh: rig._mesh(P, grid[n][0], grid[n][1]) }; }
     this.p.iris.maskTex = this.p.white.tex;
+    // 뒷모습
+    const F = rig.full; this.h = 0; this.bk = 0; this.mixB = 0; this.goBack = false;
+    if (F) this.b = Object.keys(F.back).map(n => { const P = F.back[n]; return { name: n, kind: 'side', P, tex: texs[P.file], mesh: rig._mesh(P, n === 'Btop' ? 46 : 26, n === 'Btop' ? 70 : 42) }; });
+    this.bs = { p: 0, v: 0, q: 0, w: 0, tw: 1, next: 2 };
+  }
+  // 뒤돌기: 먼저 옆모습까지 돌고(bk), 이어서 뒷모습으로(h)
+  turnYaw(yaw, dt) {
+    if (!this.b) return yaw;
+    if (this.bk === 0) this.bsign = this.g > 0.01 ? this.sign : yaw > 0 ? 1 : -1;
+    this.bk = clamp(this.bk + (this.goBack ? dt : this.h < 0.02 ? -dt : 0) / 0.4, 0, 1);
+    this.h = clamp(this.h + (this.goBack ? (this.g > 0.96 ? dt : 0) : -dt) / 0.42, 0, 1);
+    this.mixB = clamp(this.mixB + (this.h > 0.5 ? dt : -dt) / 0.06, 0, 1);
+    return yaw + (this.bsign - yaw) * smooth(0, 1, this.bk);
+  }
+  drawBack(S, dt) {
+    const R = this.rig, gl = R.gl, t = R.t, a = this.bs, sw = R.sway, p = R.p, hs = smooth(0, 1, this.h);
+    const roll = S.roll0 + Math.sin(t * 0.8) * 0.008, aim = roll * 300 + S.yaw0 * 60 + p.posX * 40, cr = Math.cos(roll), sr = Math.sin(roll);
+    for (let left = Math.min(dt, 0.1); left > 1e-6;) { const h = Math.min(left, 1 / 120); left -= h; a.v += (100 * (aim - a.p) - 5 * a.v) * h; a.p += a.v * h; a.w += (70 * (a.p - a.q) - 5 * a.w) * h; a.q += a.w * h; }
+    const l1 = clamp(a.p - aim, -45, 45) * sw, l2 = clamp(a.q - a.p, -40, 40) * sw;
+    a.next -= dt; if (a.next <= 0) { a.next = 2.5 + Math.random() * 5; a.tw = 0; } a.tw = Math.min(1, a.tw + dt / 0.42);
+    const fl = Math.sin(a.tw * Math.PI * 4) * (1 - a.tw) * 26 * Math.min(1.4, sw + 0.3), out = [0, 0];
+    for (const part of this.b) {
+      const m = part.mesh, b = m.base, o = m.pos;
+      for (let i = 0; i < m.n; i++) {
+        let x = b[i * 2], y = b[i * 2 + 1]; const dx = x - HEAD.cx, w = 1 - smooth(1330, 1500, y);
+        R._bodyAt(S, x, y, out, 0);
+        // 팔
+        const arm = smooth(560, 800, Math.abs(dx)) * smooth(2200, 3300, y) * (1 - smooth(5150, 5300, y)); out[0] += Math.sign(dx) * arm * (8 + 10 * Math.sin(t * 1.5)) + arm * l1 * 0.3;
+        if (w > 0) {
+          const tip = smooth(900, 1330, y) * (1 - smooth(1345, 1400, y)), fly = smooth(470, 640, Math.abs(dx)) * smooth(250, 600, y);
+          const ear = smooth(300, 420, Math.abs(dx)) * (1 - smooth(60, 330, y)), wind = (Math.sin(t * 1.5 - x * 0.005) * 9 + Math.sin(t * 2.7 + x * 0.011) * 4) * sw;
+          x += Math.sign(dx) * fl * ear + (l1 + l2 * 0.8 + wind) * Math.max(tip, fly); y += Math.abs(fl) * 0.3 * ear;
+          x += S.yaw0 * 34 * Math.cos(clamp(dx / 640, -1, 1) * 1.57); y = 1430 + (y - 1430) * (1 - 0.02 * Math.abs(S.pitch0)) - S.pitch0 * 14 * Math.cos(clamp(dx / 640, -1, 1) * 1.57);
+          const ox = x - HEAD.cx, oy = y - 1430, hx = HEAD.cx + ox * cr - oy * sr + S.tx, hy = 1430 + ox * sr + oy * cr + S.by;
+          out[0] += (hx - out[0]) * w; out[1] += (hy - out[1]) * w;
+        }
+        o[i * 2] = out[0]; o[i * 2 + 1] = out[1];
+      }
+      warpGrid(m.pos, m.n, R.full.morph.G, 1 - hs, S, this.sign > 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos); R._draw(part, 0);
+    }
+    const T = R.tailB, r = R.tailRoot(S, 1, hs); T.step(S, dt); T.draw(r[0], r[1], r[2]);
   }
   // g: 3/4(0) → 옆모습(1) 로 얼굴이 돌아간 정도. mix: 가운데 지점에서 그림을 바꾸는 정도 (그때 두 그림의 모양은 같음)
   update(yaw, dt) {
@@ -176,6 +279,8 @@ class Profile {
   }
   // 정점을 대응점 지도에 따라 옮김. which: 3/4 그림의 'A' 머리, 'C' 목·몸 / 'B' 옆모습 그림
   warp(pos, n, which, S) {
+    const fm = this.rig.full && this.rig.full.morph, sd = this.sign > 0 ? 'R' : 'L';
+    if (fm && (which === 'C' || which === 'D')) return warpGrid(pos, n, fm[sd + which], which === 'D' ? 1 - this.g : this.g, S);
     const M = this.d.morph, k = which === 'B' ? 1 - this.g : this.g; if (!M || k < 0.002) return;
     const F = M[(this.sign > 0 ? 'R' : 'L') + which], N = M.n;
     for (let i = 0; i < n; i++) {
@@ -203,20 +308,22 @@ class Profile {
     const mo = clamp(p.mouthOpen, 0, 1), blink = 1 - clamp(dir > 0 ? p.eyeR : p.eyeL, 0, 1);
     const cn = Math.cos(nod), sn = Math.sin(nod), cl = Math.cos(S.lean * dir), sl = Math.sin(S.lean * dir), [k, kx, ky] = this.d.k;
     const gap = x => 50 * Math.sqrt(clamp((x - 276) / 11, 0, 1)) * Math.pow(clamp((380 - x) / 98, 0, 1), 0.75);
-    const move = (part, fn) => {
+    const full = R.full, hb = smooth(0, 1, this.h);
+    const move = (part, fn, body) => {
       const m = part.mesh, b = m.base, o = m.pos, q = [0, 0];
       for (let i = 0; i < m.n; i++) {
         let x = b[i * 2], y = b[i * 2 + 1];
-        const L = x < 470 ? 1190 : x < 700 ? 1190 - (x - 470) * 0.3 : 1121, w = 1 - smooth(0, 170, y - L - Math.max(0, x - 860) * 0.2);
+        const L = x < 470 ? 1190 : x < 700 ? 1190 - (x - 470) * 0.3 : 1121, w = body ? 0 : 1 - smooth(0, 170, y - L - Math.max(0, x - 860) * 0.2), ff = body ? footFade(k * y + ky) : 1;
         q[0] = x; q[1] = y; fn(q, x, y); x = q[0]; y = q[1];
         if (w > 0) { const dx = x - 690, dy = y - 1150; x += (690 + dx * cn - dy * sn - x) * w; y += (1150 + dx * sn + dy * cn - y) * w; }
-        if (y > 2380) y = 2380 + (y - 2380) * 8;
-        y = 2400 - (2400 - y) * S.bs;
-        const ox = x - 690, oy = y - 2000; x = 690 + ox * cl - oy * sl; y = 2000 + ox * sl + oy * cl;
+        if (!full && y > 2380) y = 2380 + (y - 2380) * 8;
+        if (y < 2400) y = 2400 - (2400 - y) * S.bs;
+        const ox = x - 690, oy = Math.min(y, 2000) - 2000, lx = ox * cl - oy * sl - ox, ly = ox * sl + oy * cl - oy; x += lx * ff; y += ly * ff;
         let X = k * x + kx, Y = k * y + ky; if (dir < 0) X = 2 * HEAD.cx - X;
-        o[i * 2] = X + S.bx + (S.tx - S.bx) * w; o[i * 2 + 1] = Y + S.by + (S.ty - S.by) * w * 0.5;
+        o[i * 2] = X + S.bx * ff + (S.tx - S.bx) * w; o[i * 2 + 1] = Y + S.by * ff + (S.ty - S.by) * w * 0.5;
       }
-      this.warp(m.pos, m.n, 'B', S);
+      this.warp(m.pos, m.n, body ? 'D' : 'B', S);
+      if (hb > 0) warpGrid(m.pos, m.n, full.morph.E, hb, S, this.sign > 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
     };
     // 바깥 머리카락·귀·더듬이: 본체와 앞머리가 함께 쓰는 움직임
@@ -229,6 +336,17 @@ class Profile {
       const ah = (1 - smooth(470, 560, x)) * smooth(370, 400, x) * (1 - smooth(85, 185, y)); q[1] += (l2 * 0.4 + wind(x, y) * 0.5) * ah;
     };
     const s = dir > 0 ? 'L' : 'R', P = this.p;
+    if (full) {
+      const r = R.tailRoot(S, this.g, hb); R.tail.step(S, dt); R.tail.draw(r[0], r[1], r[2]);
+      // 앞뒤로 살짝 흔들리는 팔, 후드 끈
+      const arm = Math.sin(t * 1.15) * 7 + l1 * 0.35;
+      for (const n of ['Sskin', 'Slow', 'Stop']) {
+        move(P[n], (q, x, y) => {
+          const a1 = smooth(640, 760, x) * (1 - smooth(1000, 1120, x)) * smooth(1900, 3300, y) * (1 - smooth(4030, 4120, y)), st = smooth(1750, 2250, y) * (1 - smooth(2330, 2420, y)) * (1 - smooth(560, 640, x));
+          q[0] += arm * a1 + (l1 * 0.4 + Math.sin(t * 1.7) * 2) * st; q[0] -= (S.bs - 1) * 900 * smooth(1500, 2100, y) * (1 - smooth(2600, 3600, y)) * (1 - smooth(500, 760, x));
+        }, true); R._draw(P[n], 0);
+      }
+    }
     move(P['base' + s], (q, x, y) => {
       outer(q, x, y);
       if (mo > 0 && y > 1010 && y < 1330) {
@@ -282,7 +400,7 @@ export class Rig {
     setContour(this.rig.contour); TURN = this.rig.turn;
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const parts = this.rig.parts;
-    const pf = this.rig.profile, files = [...new Set([...this.rig.order.map(n => parts[n].file), ...(pf ? Object.values(pf.parts).map(q => q.file) : [])])];
+    const pf = this.rig.profile, fu = this.full = this.rig.full || null, files = [...new Set([...this.rig.order.map(n => parts[n].file), ...(pf ? Object.values(pf.parts).map(q => q.file) : []), ...(fu ? [fu.tail.part.file, fu.tailB.part.file, ...Object.values(fu.back).map(q => q.file)] : [])])];
     const texs = {};
     await Promise.all(files.map(async f => { texs[f] = this._texture(await loadImage(this.base + f), maxTex); }));
     this.parts = [];
@@ -296,7 +414,8 @@ export class Rig {
       if (name.startsWith('lidL') && name.length === 5) k = 'lidL';
       if (name.startsWith('lidU')) k = 'lidU';
       if (/^(neck|choker|hoodie|hoodback)$/.test(name)) k = 'body';
-      const dens = { turnHeadLeft: 56, turnHeadRight: 56, turnBurnLeft: 8, turnBurnRight: 8, turnEarLeft: 10, turnEarRight: 10, turnNeckLeft: 16, turnNeckRight: 16, neck: 34, choker: 20, hoodie: 110, hoodback: 6, body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
+      if (/^(hoodin|Flow|Ftop)$/.test(name)) k = 'fbody';
+      const dens = { Flow: 28, Ftop: 44, hoodin: 6, turnHeadLeft: 56, turnHeadRight: 56, turnBurnLeft: 8, turnBurnRight: 8, turnEarLeft: 10, turnEarRight: 10, turnNeckLeft: 16, turnNeckRight: 16, neck: 34, choker: 20, hoodie: 110, hoodback: 6, body: 40, head: 56, hair: 36, hairback: 36, hairfill: 36, facebase: 12, nosefront: 10, diagFaceRight: 44, diagFaceLeft: 44, diagNoseRight: 10, diagNoseLeft: 10, browL: 14, browR: 14, mouth: 24, mouthin: 24 }[name];
       let cols, rows;
       if (P.strand) { k = 'strand'; cols = Math.max(4, Math.min(12, Math.round(P.w / 28))); rows = Math.max(6, Math.min(22, Math.round(P.h / 28))); }
       else if (k === 'white' || k === 'iris') { cols = 40; rows = 12; }
@@ -305,7 +424,7 @@ export class Rig {
       else { cols = dens || 16; rows = Math.max(4, Math.round(cols * P.h / P.w)); }
       const mesh = this._mesh(P, cols, rows);
       // 정면 법선 (고개를 돌리면 이 법선을 돌려 밝기를 다시 계산)
-      const zf = k === 'body' ? bodyZ : /^(hair|hairback|strand)$/.test(k) ? (a, c) => hairZ(a, c, P.strand ? P.strand.back : k !== 'hair') : k === 'hairfill' || k === 'cuff' || (P.strand && P.strand.ear) ? null : k === 'ear' ? earZ : /^(diag|turn)/.test(name) ? null : reliefZ;
+      const zf = k === 'body' ? bodyZ : /^(hair|hairback|strand)$/.test(k) ? (a, c) => hairZ(a, c, P.strand ? P.strand.back : k !== 'hair') : k === 'hairfill' || k === 'cuff' || (P.strand && P.strand.ear) ? null : k === 'ear' ? earZ : /^(diag|turn|hoodin|Flow|Ftop)/.test(name) ? null : reliefZ;
       if (zf) { mesh.nr = new Float32Array(mesh.n * 3); for (let q = 0; q < mesh.n; q++) mesh.nr.set(normalOf(zf, mesh.base[q * 2], mesh.base[q * 2 + 1]), q * 3); }
       if (name.startsWith('turn')) k = name.replace(/Left|Right/, '');
       if (name.startsWith('diagFace')) k = 'diagFace';
@@ -317,6 +436,7 @@ export class Rig {
     });
     for (const s of ['L', 'R']) byName['iris' + s].maskTex = byName['white' + s].tex;
     this.byName = byName;
+    if (fu) { this.tail = new Tail(this, fu.tail, texs[fu.tail.part.file]); this.tailB = new Tail(this, fu.tailB, texs[fu.tailB.part.file]); }
     this.profile = pf ? new Profile(this, pf, texs) : null;
     // 눈 형상
     this.eyes = {};
@@ -352,7 +472,7 @@ export class Rig {
       pos: gl.getAttribLocation(pr, 'a_pos'), uv: gl.getAttribLocation(pr, 'a_uv'),
       view: gl.getUniformLocation(pr, 'u_view'), tex: gl.getUniformLocation(pr, 'u_tex'),
       mask: gl.getUniformLocation(pr, 'u_mask'), shift: gl.getUniformLocation(pr, 'u_shift'),
-      mode: gl.getUniformLocation(pr, 'u_mode'), a: gl.getUniformLocation(pr, 'u_a'), hair: gl.getUniformLocation(pr, 'u_hair'),
+      mode: gl.getUniformLocation(pr, 'u_mode'), a: gl.getUniformLocation(pr, 'u_a'), hair: gl.getUniformLocation(pr, 'u_hair'), tone: gl.getUniformLocation(pr, 'u_tone'),
     };
   }
 
@@ -428,7 +548,30 @@ export class Rig {
       tx: p.posX * 46 + yaw * 8, ty: p.posY * 26 - (2000 - PIVOT.y) * (bs - 1) + Math.abs(yaw) * 14,
       bx: p.posX * 16 + yaw * 14, by: p.posY * 8, bs, lean: roll * 0.12,
     };
+    S.yaw0 = this.yaw0 === undefined ? p.yaw : this.yaw0; S.pitch0 = clamp(p.pitch, -1, 1); S.roll0 = clamp(p.roll, -1, 1) * LIMIT.roll * 0.7;
+    if (this.full) { // 체중을 좌우로 옮기며 서 있음
+      const k = Math.min(1, this.sway + 0.2), h = (Math.sin(this.t * 0.62) * 15 + Math.sin(this.t * 0.27 + 2) * 9) * k + p.posX * 30;
+      S.bx += h; S.tx += h; S.lean += -h * 0.00022; S.hip = h;
+    }
     return S;
+  }
+
+  // 몸 그림 한 점의 위치 (정면·뒷모습 공용). turn: 몸통이 돌아간 각
+  _bodyAt(S, x, y, out, turn) {
+    const ff = footFade(y), by = turn * (0.35 + 0.65 * ff), z = bodyZ(x, Math.min(y, 1900)), dx = x - HEAD.cx, zr = -dx * Math.sin(by) + z * Math.cos(by), bf = (FOCAL - z) / (FOCAL - zr);
+    const cr = Math.cos(S.lean), sr = Math.sin(S.lean);
+    let X = (dx * Math.cos(by) + (z - 60) * ff * Math.sin(by)) * bf, Y = y < 2000 ? 2000 - (2000 - y) * S.bs : y;
+    Y += (Math.min(Y, 2300) - 1500) * (bf - 1) * ff;
+    // 숨쉬면 가슴이 조금 넓어짐
+    X *= 1 + (S.bs - 1) * 0.9 * smooth(1700, 2300, y) * (1 - smooth(3000, 4300, y));
+    const oy = Math.min(Y, 2150) - 2150, lx = X * cr - oy * sr - X, ly = X * sr + oy * cr - oy;
+    out[0] = HEAD.cx + X + (lx + S.bx) * ff; out[1] = Y + (ly + S.by) * ff;
+  }
+  // 꼬리 뿌리 위치와 좌우 방향: 정면 → 옆모습(g) → 뒷모습(h)
+  tailRoot(S, g, h) {
+    const F = this.full, sg = this.profile.sign, f = F.tail.front, s = F.tail.path[0], b = F.tailB.path[0], ff = footFade(4700), sx = sg > 0 ? 2 * HEAD.cx - s[0] : s[0];
+    const L = (a, c, e) => (a + (c - a) * g) + (e - (a + (c - a) * g)) * h, dir = sg > 0 ? 1 - 2 * g : 1;
+    return [L(f[0], sx, b[0]) + S.bx * ff, L(f[1], s[1], b[1]) + S.by * ff, dir + (1 - dir) * h];
   }
 
   // ---------- 머리카락 가닥 물리 ----------
@@ -534,6 +677,21 @@ export class Rig {
     const k = part.kind, s = part.side;
     const n = m.n;
     if (k.startsWith('turn')) return this._deformTurn(part, S);
+    if (k === 'fbody') {
+      const t = this.t, sp = this.tail.b * 60, arm = Math.sin(t * 1.05) * 8 + sp * 0.6, turn = S.yaw * 0.52;
+      for (let i = 0; i < n; i++) {
+        const x = b[i * 2], y = b[i * 2 + 1], dx = x - HEAD.cx;
+        this._bodyAt(S, x, y, tmp, turn);
+        if (y > 1800 && y < 5400) {
+          const la = (1 - smooth(-1080, -860, dx)) * smooth(2000, 3600, y) * (1 - smooth(5150, 5350, y)); // 늘어뜨린 팔
+          const ra = smooth(820, 1180, dx) * smooth(2000, 3000, y) * (1 - smooth(3500, 4300, y)); // 주머니에 넣은 팔의 팔꿈치
+          const s1 = Math.exp(-(((dx + 275) / 62) ** 2)) + Math.exp(-(((dx - 190) / 62) ** 2)), st = s1 * smooth(1900, 2650, y) * (1 - smooth(2760, 2900, y)); // 후드 끈
+          tmp[0] += la * (arm - 6) + ra * ((S.bs - 1) * 1500 + arm * 0.3) + st * (sp * 0.9 + Math.sin(t * 1.6 + dx * 0.01) * 6) * this.sway; tmp[1] += la * Math.abs(arm) * -0.15;
+        }
+        o[i * 2] = tmp[0]; o[i * 2 + 1] = tmp[1];
+      }
+      return;
+    }
     if (k === 'body') {
       const cr = Math.cos(S.lean), sr = Math.sin(S.lean);
       for (let i = 0; i < n; i++) {
@@ -679,6 +837,7 @@ export class Rig {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, part.tex);
     gl.uniform1f(this.loc.mode, mode);
     gl.uniform1f(this.loc.hair, /^(strand|hair)/.test(part.kind) ? 1 : 0);
+    const tn = this.full && !/^(fbody|side)$/.test(part.kind) ? this.full.tone : WHITE; gl.uniform3f(this.loc.tone, tn[0], tn[1], tn[2]);
     gl.uniform1f(this.loc.a, part.fade === undefined ? 1 : part.fade);
     if (mode === 1) {
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, part.maskTex);
@@ -724,7 +883,7 @@ export class Rig {
 
   resize() {
     const c = this.canvas;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.full ? 2.5 : 2);
     const w = Math.max(1, Math.round(c.clientWidth * dpr)), h = Math.max(1, Math.round(c.clientHeight * dpr));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   }
@@ -744,26 +903,40 @@ export class Rig {
     // 화면 맞춤: 그림 영역 (가로 2000, 세로 0~2000) 을 캔버스에 맞춤
     const landscape = W >= H;
     // 세로 화면은 살짝 크게 (어깨 끝이 화면 밖으로)
-    const fit = (landscape ? Math.min(W / 2000, H / 2000) : W / 1750) * this.view.zoom;
-    // 가로 화면은 가운데, 세로 화면은 몸 아래쪽을 화면 바닥에 붙임
-    const cx = HEAD.cx - this.view.offX, cy = (landscape ? 925 : 1985 - H / (2 * fit)) - this.view.offY;
+    const V = this.view, f0 = landscape ? Math.min(W / 2000, H / 2000) : W / 1750, fu = this.full;
+    // 가로 화면은 가운데, 세로 화면은 몸 아래쪽을 화면 바닥에 붙임 (전신 그림이 있으면 머리 위에 여백을 두고 아래로 이어짐)
+    const c0 = landscape ? 925 : fu ? -330 + H / (2 * f0) : 1985 - H / (2 * f0);
+    let fit = f0, cx = HEAD.cx, cy = c0, off = 1;
+    if (fu) { // 전신 ↔ 상반신을 부드럽게 오감
+      const to = V.full ? 1 : 0; this.fr = this.fr === undefined ? to : Math.abs(to - this.fr) < 0.001 ? to : this.fr + (to - this.fr) * (1 - Math.exp(-dt * 7));
+      const h = fu.height, f1 = Math.min(H / ((h[1] - h[0]) * 1.06), W / 4000), c1 = (h[0] + h[1]) / 2;
+      fit = Math.exp(Math.log(f0) + (Math.log(f1) - Math.log(f0)) * this.fr); off = f0 / fit;
+      const q = Math.abs(1 / f1 - 1 / f0) < 1e-6 ? this.fr : (1 / fit - 1 / f0) / (1 / f1 - 1 / f0); cx += 70 * q; cy += (c1 - c0) * q;
+    }
+    fit *= V.zoom; cx -= V.offX * off; cy -= V.offY * off;
+    if (!landscape && !fu) cy = 1985 - H / (2 * fit) - V.offY;
     const sx = (2 * fit) / W, sy = (-2 * fit) / H;
     const view = [sx, sy, -cx * sx, -cy * sy];
     gl.uniform4f(this.loc.view, ...view);
     gl.uniform1i(this.loc.tex, 0);
     gl.uniform1i(this.loc.mask, 1);
-    const S = this._state(dt), pr = this.profile;
+    const pr = this.profile, yaw0 = this.p.yaw; this.yaw0 = yaw0;
+    if (pr) this.p.yaw = pr.turnYaw(yaw0, dt);
+    const S = this._state(dt), A = () => this._scene(S, view, W, H);
     if (pr) {
       pr.update(this.p.yaw, dt);
-      if (pr.mix >= 1) { pr.draw(S, dt); return; }
-      if (pr.mix > 0) return this._blend(S, dt, view, W, H);
-    }
-    this._scene(S, view, W, H);
+      if (pr.mixB >= 1) pr.drawBack(S, dt);
+      else if (pr.mixB > 0) this._blend(() => pr.draw(S, dt), () => pr.drawBack(S, dt), pr.mixB, W, H);
+      else if (pr.mix >= 1) pr.draw(S, dt);
+      else if (pr.mix > 0) this._blend(A, () => pr.draw(S, dt), pr.mix, W, H);
+      else A();
+    } else A();
+    this.p.yaw = yaw0;
   }
 
   // 3/4 ↔ 옆모습: 같은 모양으로 맞춰진 두 그림을 따로 그려 짧게 바꿔치기 (비치거나 갈라지지 않음)
-  _blend(S, dt, view, W, H) {
-    const gl = this.gl, m = this.profile.mix;
+  _blend(fa, fb, m, W, H) {
+    const gl = this.gl;
     if (!this.lay || this.lay.W !== W || this.lay.H !== H) {
       if (this.lay) for (const q of this.lay.t) { gl.deleteFramebuffer(q.f); gl.deleteTexture(q.x); gl.deleteRenderbuffer(q.r); }
       this.lay = { W, H, t: [0, 1].map(() => {
@@ -776,7 +949,7 @@ export class Rig {
       }) };
     }
     const [A, B] = this.lay.t, into = (q, fn) => { this.target = q.f; gl.bindFramebuffer(gl.FRAMEBUFFER, q.f); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); fn(); };
-    into(A, () => this._scene(S, view, W, H)); into(B, () => this.profile.draw(S, dt));
+    into(A, fa); into(B, fb);
     this.target = null; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.useProgram(this.prog3);
     for (const l of [this.loc.pos, this.loc.uv, this.loc.sh]) gl.disableVertexAttribArray(l);
@@ -790,10 +963,11 @@ export class Rig {
 
   _scene(S, view, W, H) {
     const gl = this.gl;
+    if (this.full) { const r = this.tailRoot(S, this.profile.g, 0); this.tail.step(S, this.profile.mix > 0 ? 0 : this._dt); this.tail.draw(r[0], r[1], r[2]); }
     for (const part of this.parts) {
       const m = part.mesh;
       if (part.kind === 'iris') m.pos.set(this.byName['white' + part.side].mesh.pos); // 흰자와 같은 위치
-      else { this._deform(part, S); if (this.profile) this.profile.warp(m.pos, m.n, /^(neck|turnNeck|choker|hoodie|hoodback)/.test(part.name) ? 'C' : 'A', S); }
+      else { this._deform(part, S); if (this.profile) this.profile.warp(m.pos, m.n, /^(neck|turnNeck|choker|hoodie|hoodback|hoodin|Flow|Ftop)/.test(part.name) ? 'C' : 'A', S); }
       gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
       this._shade(part, S);
       const b = smooth(0.25, 0.6, Math.abs(S.turn));
