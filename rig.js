@@ -150,26 +150,41 @@ function normalOf(f, x, y) {
   return [nx / l, ny / l, 1 / l];
 }
 
-const FS3 = `precision mediump float; varying vec2 v; uniform sampler2D u_tex; uniform float u_a; uniform vec2 u_s;
-void main(){ vec2 p=vec2((v.x-u_s.y)/u_s.x+u_s.y,v.y); gl_FragColor=(p.x<0.0||p.x>1.0)?vec4(0.0):texture2D(u_tex,p)*u_a; }`;
+const FS3 = `precision mediump float; varying vec2 v; uniform sampler2D u_tex; uniform sampler2D u_b; uniform float u_a;
+// 안쪽 색만 섞고 윤곽은 중간에 비치지 않게 바로 넘김
+void main(){ vec4 a=texture2D(u_tex,v),b=texture2D(u_b,v),c=mix(a,b,smoothstep(0.25,0.75,u_a)); gl_FragColor=vec4(c.rgb/max(c.a,0.004),1.0)*mix(a.a,b.a,smoothstep(0.45,0.55,u_a)); }`;
 
 // ---------- 완전한 옆모습 (그림 좌표에서 움직인 뒤 화면 좌표로 옮김) ----------
 class Profile {
   constructor(rig, data, texs) {
-    this.rig = rig; this.d = data; this.mix = 0; this.on = false; this.sign = -1;
+    this.rig = rig; this.d = data; this.mix = 0; this.g = 0; this.on = false; this.sign = -1;
     this.a = { p: 0, v: 0, q: 0, w: 0, last: null }; this.tw = 1; this.next = 3;
     const grid = { baseL: [60, 110], baseR: [60, 110], bangsL: [26, 18], bangsR: [26, 18], white: [18, 12], iris: [18, 12], lidU: [26, 8], lidL: [22, 8], mouth: [16, 10], cross: [4, 8] };
     this.p = {};
     for (const n of Object.keys(data.parts)) { const P = data.parts[n]; this.p[n] = { name: n, kind: 'side', P, tex: texs[P.file], mesh: rig._mesh(P, grid[n][0], grid[n][1]) }; }
     this.p.iris.maskTex = this.p.white.tex;
   }
+  // g: 3/4(0) → 옆모습(1) 로 얼굴이 돌아간 정도. mix: 가운데 지점에서 그림을 바꾸는 정도 (그때 두 그림의 모양은 같음)
   update(yaw, dt) {
-    const a = Math.abs(yaw);
-    if (this.mix === 0) this.sign = yaw > 0 ? 1 : -1;
-    const was = this.on;
-    this.on = Math.sign(yaw || 1) === this.sign && a > (this.on ? 0.74 : 0.86);
-    if (this.on && !was) this.a.v += 260; // 막 돌아선 반동으로 머리카락이 출렁
-    this.mix = clamp(this.mix + (this.on ? dt : -dt) / 0.17, 0, 1);
+    const a = Math.abs(yaw), sg = yaw > 0 ? 1 : -1;
+    if (this.g < 0.002) this.sign = sg;
+    const to = sg === this.sign ? smooth(0.62, 0.96, a) : 0, v = 7 * dt;
+    this.g += clamp(to - this.g, -v, v);
+    const was = this.on; this.on = this.g > (this.on ? 0.3 : 0.4);
+    if (this.on && !was) this.a.v += 200; // 돌아선 반동으로 머리카락이 출렁
+    this.mix = clamp(this.mix + (this.on ? dt : -dt) / 0.06, 0, 1);
+  }
+  // 정점을 대응점 지도에 따라 옮김. which: 3/4 그림의 'A' 머리, 'C' 목·몸 / 'B' 옆모습 그림
+  warp(pos, n, which, S) {
+    const M = this.d.morph, k = which === 'B' ? 1 - this.g : this.g; if (!M || k < 0.002) return;
+    const F = M[(this.sign > 0 ? 'R' : 'L') + which], N = M.n;
+    for (let i = 0; i < n; i++) {
+      const u = clamp((pos[i * 2] - S.tx - M.x) / M.step, 0, N - 1.001), v = clamp((pos[i * 2 + 1] - S.ty * 0.5 - M.y) / M.step, 0, N - 1.001);
+      const a = Math.floor(u), b = Math.floor(v), fx = u - a, fy = v - b, q = (b * N + a) * 2, r = q + N * 2;
+      const w0 = (1 - fx) * (1 - fy), w1 = fx * (1 - fy), w2 = (1 - fx) * fy, w3 = fx * fy;
+      pos[i * 2] += k * (F[q] * w0 + F[q + 2] * w1 + F[r] * w2 + F[r + 2] * w3);
+      pos[i * 2 + 1] += k * (F[q + 1] * w0 + F[q + 3] * w1 + F[r + 1] * w2 + F[r + 3] * w3);
+    }
   }
   lid(x) {
     const e = this.d.eye, f = clamp((x - e.x0) / e.step, 0, e.D.length - 1.001), i = Math.floor(f);
@@ -201,6 +216,7 @@ class Profile {
         let X = k * x + kx, Y = k * y + ky; if (dir < 0) X = 2 * HEAD.cx - X;
         o[i * 2] = X + S.bx + (S.tx - S.bx) * w; o[i * 2 + 1] = Y + S.by + (S.ty - S.by) * w * 0.5;
       }
+      this.warp(m.pos, m.n, 'B', S);
       gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
     };
     // 바깥 머리카락·귀·더듬이: 본체와 앞머리가 함께 쓰는 움직임
@@ -329,7 +345,7 @@ export class Rig {
     this.prog2 = p2;
     const p3 = gl.createProgram();
     gl.attachShader(p3, sh(gl.VERTEX_SHADER, VS2)); gl.attachShader(p3, sh(gl.FRAGMENT_SHADER, FS3)); gl.linkProgram(p3);
-    this.prog3 = p3; this.loc3 = { pos: gl.getAttribLocation(p3, 'a_pos'), tex: gl.getUniformLocation(p3, 'u_tex'), a: gl.getUniformLocation(p3, 'u_a'), s: gl.getUniformLocation(p3, 'u_s') };
+    this.prog3 = p3; this.loc3 = { pos: gl.getAttribLocation(p3, 'a_pos'), tex: gl.getUniformLocation(p3, 'u_tex'), a: gl.getUniformLocation(p3, 'u_a'), b: gl.getUniformLocation(p3, 'u_b') };
     this.loc2 = { pos: gl.getAttribLocation(p2, 'a_pos'), tex: gl.getUniformLocation(p2, 'u_tex'), px: gl.getUniformLocation(p2, 'u_px'), a: gl.getUniformLocation(p2, 'u_a') };
     this.loc = {
       sh: gl.getAttribLocation(pr, 'a_sh'),
@@ -745,9 +761,9 @@ export class Rig {
     this._scene(S, view, W, H);
   }
 
-  // 3/4 ↔ 옆모습 전환: 두 모습을 따로 그린 뒤, 도는 것처럼 살짝 좁히며 겹침
+  // 3/4 ↔ 옆모습: 같은 모양으로 맞춰진 두 그림을 따로 그려 짧게 바꿔치기 (비치거나 갈라지지 않음)
   _blend(S, dt, view, W, H) {
-    const gl = this.gl, m = this.profile.mix, c = (view[2] + view[0] * HEAD.cx + 1) / 2;
+    const gl = this.gl, m = this.profile.mix;
     if (!this.lay || this.lay.W !== W || this.lay.H !== H) {
       if (this.lay) for (const q of this.lay.t) { gl.deleteFramebuffer(q.f); gl.deleteTexture(q.x); gl.deleteRenderbuffer(q.r); }
       this.lay = { W, H, t: [0, 1].map(() => {
@@ -765,8 +781,10 @@ export class Rig {
     gl.useProgram(this.prog3);
     for (const l of [this.loc.pos, this.loc.uv, this.loc.sh]) gl.disableVertexAttribArray(l);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad); gl.enableVertexAttribArray(this.loc3.pos); gl.vertexAttribPointer(this.loc3.pos, 2, gl.FLOAT, false, 0, 0);
-    gl.activeTexture(gl.TEXTURE0); gl.uniform1i(this.loc3.tex, 0);
-    for (const [q, al, s] of [[A, 1 - smooth(0.4, 0.95, m), 1 - 0.1 * m], [B, smooth(0, 0.6, m), 0.9 + 0.1 * m]]) { gl.bindTexture(gl.TEXTURE_2D, q.x); gl.uniform1f(this.loc3.a, al); gl.uniform2f(this.loc3.s, s, c); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, B.x); gl.uniform1i(this.loc3.b, 1);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.x); gl.uniform1i(this.loc3.tex, 0);
+    gl.uniform1f(this.loc3.a, m); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
     gl.useProgram(this.prog);
   }
 
@@ -775,7 +793,7 @@ export class Rig {
     for (const part of this.parts) {
       const m = part.mesh;
       if (part.kind === 'iris') m.pos.set(this.byName['white' + part.side].mesh.pos); // 흰자와 같은 위치
-      else this._deform(part, S);
+      else { this._deform(part, S); if (this.profile) this.profile.warp(m.pos, m.n, /^(neck|turnNeck|choker|hoodie|hoodback)/.test(part.name) ? 'C' : 'A', S); }
       gl.bindBuffer(gl.ARRAY_BUFFER, m.pb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.pos);
       this._shade(part, S);
       const b = smooth(0.25, 0.6, Math.abs(S.turn));
